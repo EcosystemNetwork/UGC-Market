@@ -75,7 +75,7 @@ export default async function Dashboard() {
         ))}
       </dl>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-3">
+      <div className="mt-8 grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
         <section className="card p-5 lg:col-span-2">
           <h2 className="font-semibold">Recent campaigns</h2>
           {recent.length === 0 ? (
@@ -113,7 +113,7 @@ export default async function Dashboard() {
           <ul className="mt-3 divide-y divide-line text-sm">
             {activity.map((a) => (
               <li key={a.id} className="flex justify-between gap-4 py-2.5">
-                <span>
+                <span className="min-w-0 break-words">
                   {label(a.action)}
                   {a.resourceId && names[a.resourceId] && <span className="text-muted"> · {names[a.resourceId]}</span>}
                 </span>
@@ -123,7 +123,6 @@ export default async function Dashboard() {
           </ul>
         </section>
       </div>
-      <p className="mt-6 text-xs text-muted">Creator applications, pending approvals and spend appear here once the creator marketplace launches.</p>
     </div>
   );
 }

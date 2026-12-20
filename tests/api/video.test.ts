@@ -111,9 +111,10 @@ describe("finished videos", () => {
     expect(part.status).toBe(206);
     expect((await part.arrayBuffer()).byteLength).toBe(100);
 
-    // Free plan: 1 video per month.
+    // Without a video model every render is a free preview, so the plan's video quota doesn't apply.
     const again = await call(videosRoute.POST, { params: { id }, body: { scriptIndex: 0, modelId: m.id, style: "realistic" } });
-    expect(again.status).toBe(402);
+    expect(again.status).toBe(200);
+    await flushJobs();
 
     // A finished video doesn't block regenerating the campaign.
     const regen = await call(generateRoute.POST, { params: { id } });

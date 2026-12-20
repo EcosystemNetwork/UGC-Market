@@ -98,7 +98,7 @@ export function CampaignWorkspace({
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[14rem_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[14rem_1fr] [&>*]:min-w-0">
         <nav aria-label="Campaign sections" className="no-print lg:sticky lg:top-6 lg:self-start">
           <p className="mb-2 px-3 text-xs text-muted">{approvedCount}/{generatedCount} sections approved</p>
           <ul className="flex gap-1 overflow-x-auto lg:flex-col">

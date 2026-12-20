@@ -36,6 +36,19 @@ function encode(params: Params, prefix = ""): string[] {
   return out;
 }
 
+/** A failed Stripe request. `code` is Stripe's error code, e.g. "charge_already_refunded". */
+export class StripeError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+/**
+ * Stripe replays a key's first result, failures included, for a day. Keys for money we retry change
+ * every hour: double clicks still collapse into one request, and a later retry is a fresh attempt.
+ */
+const hourly = (key: string) => `${key}-${Math.floor(Date.now() / 3_600_000)}`;
+
 async function stripe<T>(method: "GET" | "POST", path: string, params: Params = {}, idempotencyKey?: string): Promise<T> {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error("Stripe is not configured");
@@ -50,8 +63,8 @@ async function stripe<T>(method: "GET" | "POST", path: string, params: Params = 
     },
     body: method === "POST" ? body : undefined,
   });
-  const data = (await res.json()) as T & { error?: { message?: string } };
-  if (!res.ok) throw new Error(`Stripe: ${data.error?.message ?? res.status}`);
+  const data = (await res.json()) as T & { error?: { message?: string; code?: string } };
+  if (!res.ok) throw new StripeError(`Stripe: ${data.error?.message ?? res.status}`, data.error?.code);
   return data;
 }
 
@@ -85,6 +98,11 @@ export async function createHireCheckout(opts: {
   return s;
 }
 
+/** Close an open Checkout page so it can no longer be paid. Fails if it was already paid or has expired. */
+export async function expireCheckout(sessionId: string) {
+  await stripe("POST", `/checkout/sessions/${sessionId}/expire`);
+}
+
 /** The charge behind a completed Checkout session, used as the transfer's source. */
 export async function chargeForCheckout(sessionId: string): Promise<{ paid: boolean; chargeId: string | null }> {
   const s = await stripe<{ payment_status: string; payment_intent: { latest_charge: string | null } | null }>(
@@ -95,17 +113,28 @@ export async function chargeForCheckout(sessionId: string): Promise<{ paid: bool
   return { paid: s.payment_status === "paid", chargeId: s.payment_intent?.latest_charge ?? null };
 }
 
+/**
+ * Pay a creator from the hire's charge. Safe to retry: a transfer already made for this hire is returned
+ * instead of making another.
+ */
 export async function transferToCreator(opts: { applicationId: string; amountCents: number; destination: string; chargeId: string }) {
+  const made = await stripe<{ data?: { id: string }[] }>("GET", "/transfers", { transfer_group: opts.applicationId, limit: 1 });
+  if (made.data?.[0]) return { id: made.data[0].id };
   return stripe<{ id: string }>(
     "POST",
     "/transfers",
     { amount: opts.amountCents, currency: "usd", destination: opts.destination, source_transaction: opts.chargeId, transfer_group: opts.applicationId },
-    `transfer-${opts.applicationId}`,
+    hourly(`transfer-${opts.applicationId}`),
   );
 }
 
-export async function refundCharge(opts: { applicationId: string; chargeId: string }) {
-  return stripe<{ id: string }>("POST", "/refunds", { charge: opts.chargeId }, `refund-${opts.applicationId}`);
+/** Refund a charge in full. Safe to retry: a charge that was already refunded counts as done. */
+export async function refundCharge(chargeId: string): Promise<void> {
+  try {
+    await stripe("POST", "/refunds", { charge: chargeId }, hourly(`refund-${chargeId}`));
+  } catch (e) {
+    if (!(e instanceof StripeError && e.code === "charge_already_refunded")) throw e;
+  }
 }
 
 /** Create the creator's Express account (once) and a link to Stripe-hosted onboarding. */

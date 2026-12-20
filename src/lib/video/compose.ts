@@ -107,6 +107,7 @@ export function mockAdapt(script: Script): AdaptedScript {
   });
   const usable = shots.filter((s) => s.line);
   if (script.scenes.length > 6) changes.push(`Kept the first 6 of ${script.scenes.length} scenes.`);
+  changes.push("Adapted without an AI model, which can't judge claims. Review every line before you publish.");
   return { shots: usable.length ? usable : [{ line: truncateWords(script.openingHook, MAX_WORDS_PER_SHOT), onScreenText: "", visual: "", showProduct: false }], cta: script.closingCta, changes };
 }
 
@@ -117,11 +118,11 @@ export function mockAdapt(script: Script): AdaptedScript {
  * or authority it can't have. Checked after every adaptation (Claude or offline) as a backstop.
  */
 const CLAIM_RULES: { why: string; re: RegExp }[] = [
-  { why: "claims personal use", re: /\b(I|I've|I have|I'd|we've|we have)\s+(been\s+)?(us(e|ed|ing)|tr(y|ied|ying)|test(ed|ing)|switch(ed)?|swap(ped)?|start(ed)?\s+using|bought|ordered|apply|applied|tak(e|en|ing)|drink(ing)?|wear(ing)?)\b/i },
-  { why: "claims personal results", re: /\b(I|I've|I'm|we)\s+(noticed|saw|seen|lost|gained|felt|feel|sleep|slept|look|looked)\b/i },
+  { why: "claims personal use", re: /\b(I|I've|I have|I'd|we've|we have)\s+((\w+ly|just|also|even|been)\s+)*(us(e|ed|ing)|tr(y|ied|ying)|test(ed|ing)|switch(ed)?|swap(ped)?|start(ed)?\s+using|bought|ordered|apply|applied|tak(e|en|ing)|drink(ing)?|wear(ing)?)\b/i },
+  { why: "claims personal results", re: /\b(I|I've|I'm|we)\s+((\w+ly|just|also|even)\s+)*(noticed|saw|seen|lost|gained|felt|feel|sleep|slept|look|looked)\b/i },
   { why: "claims personal results", re: /\bI\s+(didn't|did not|never|couldn't|could not)\s+(expect|think|believe|imagine)\b/i },
   { why: "claims personal results", re: /\bmy\s+(skin|hair|face|body|acne|weight|sleep|energy|results?|routine|life|kids?|son|daughter|husband|wife|partner|dog|cat|mornings?|nights?|gut|joints?|back|pain)\b/i },
-  { why: "tells a personal story", re: /\bmy\s+(situation|story|journey|experience|struggle|problem)\b/i },
+  { why: "tells a personal story", re: /\bmy\s+((honest|personal|real|genuine)\s+)?(situation|story|journey|experience|struggle|problem|take|opinion|review|thoughts)\b/i },
   { why: "gives a personal endorsement", re: /\b(changed my life|game[- ]?changer for me|holy grail|obsessed|I swear by|can't live without|I (love|loved|adore|recommend)\b)/i },
   { why: "promises a result timeline", re: /\b(after|within|in)\s+(just\s+)?(\d+|one|two|three|four|five|six|seven|a few|a couple of)\s+(days?|weeks?|months?|uses?)\b/i },
   { why: "implies before/after results", re: /\bbefore\s*(and|&|\/)\s*after\b/i },

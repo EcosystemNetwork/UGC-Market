@@ -35,7 +35,12 @@ export async function run(bin: string, args: string[]): Promise<string> {
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (errText = (errText + d).slice(-4000)));
     p.on("error", (e) => reject(new Error(`${bin} could not start: ${e.message}. Is ffmpeg installed?`)));
-    p.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${bin} exited with ${code}: ${errText.split("\n").slice(-6).join(" ")}`))));
+    p.on("close", (code) => {
+      if (code === 0) return resolve(out);
+      // Brands see this message, so the technical detail goes to the log only.
+      console.error(`[video] ${bin} exited with ${code}: ${errText.split("\n").slice(-6).join(" ")}`);
+      reject(new Error("Video processing failed on our side. Try the render again."));
+    });
   });
 }
 

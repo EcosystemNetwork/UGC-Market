@@ -316,7 +316,7 @@ function Hire({
                   Cancel hire
                 </button>
               )}
-              {a.hireStatus === "approved" && <span className="text-xs text-muted">Approved. Payment is released as soon as the creator finishes payout setup.</span>}
+              {a.hireStatus === "approved" && <span className="text-xs text-muted">Approved. Payment is being released; if the creator hasn&apos;t set up payouts yet, it waits for them.</span>}
               {a.hireStatus === "released" && a.kind === "human" && a.rating == null && (
                 <span className="flex items-center gap-1 text-xs">
                   Rate:

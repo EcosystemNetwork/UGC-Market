@@ -9,6 +9,7 @@ import { runVideoRender, type VideoInput } from "@/lib/video/pipeline";
 import { currentSections } from "@/lib/sections";
 import { feeBps, feeFor, MAX_PRICE_CENTS, MAX_REVISIONS, MAX_SLOTS, MIN_PRICE_CENTS, OPEN_TO, parseUsd, usd, type OpenTo } from "./fees";
 import * as stripe from "./stripe";
+import { finalsAvailable } from "@/lib/video/provider";
 import { notifyAdmins, notifyCreator, notifyOrg } from "@/lib/notify";
 import { parseDeliveryRef } from "./deliveries";
 import { reviewDays } from "./fees";
@@ -341,31 +342,42 @@ export async function fundHire(actor: Actor, applicationId: string, baseUrl: str
     await audit(actor.orgId, actor.userId, "hire.funded_simulated", "application", app.id);
     return { ok: true, funded: true };
   }
-  const back = `${baseUrl}/campaigns/${app.brief.campaignId}#brief`;
+  if (app.kind === "ai" && !finalsAvailable()) return fail(NO_FINALS, 501);
+  const page = `${baseUrl}/campaigns/${app.brief.campaignId}`;
   const s = await stripe.createHireCheckout({
     applicationId: app.id,
     briefTitle: app.brief.title,
     creatorName: app.creator?.displayName ?? app.model?.name ?? "creator",
     amountCents: app.amountCents,
     feeCents: app.feeCents,
-    successUrl: `${back}?paid=${app.id}`,
-    cancelUrl: back,
+    successUrl: `${page}?paid=${app.id}#brief`, // the query must come before the fragment to reach the server
+    cancelUrl: `${page}#brief`,
   });
-  await db.application.update({ where: { id: app.id }, data: { checkoutRef: s.id } });
+  const { count } = await db.application.updateMany({ where: { id: app.id, hireStatus: "awaiting_funding" }, data: { checkoutRef: s.id } });
+  if (!count) {
+    // Cancelled while Checkout was being created: make sure it can't be paid.
+    await stripe.expireCheckout(s.id).catch(() => {});
+    return fail("This hire changed; reload and try again.", 409);
+  }
   return { ok: true, checkoutUrl: s.url };
 }
 
 /** Escrow received. Idempotent: only the first call for a hire records the charge. */
 export async function markFunded(applicationId: string, chargeRef: string | null, simulated: boolean) {
   const app = await db.application.findUniqueOrThrow({ where: { id: applicationId }, include: { brief: true } });
-  const { count } = await db.application.updateMany({
-    where: { id: app.id, hireStatus: "awaiting_funding" },
-    data: { hireStatus: "funded", fundedAt: new Date(), chargeRef },
+  // Together or not at all: refunds rely on the charge being in the ledger.
+  const funded = await db.$transaction(async (tx) => {
+    const { count } = await tx.application.updateMany({
+      where: { id: app.id, hireStatus: "awaiting_funding" },
+      data: { hireStatus: "funded", fundedAt: new Date(), chargeRef },
+    });
+    if (!count) return false;
+    await tx.ledgerEntry.create({
+      data: { organizationId: app.brief.organizationId, applicationId: app.id, kind: "charge", amountCents: app.amountCents + app.feeCents, ref: chargeRef, simulated },
+    });
+    return true;
   });
-  if (!count) return false;
-  await db.ledgerEntry.create({
-    data: { organizationId: app.brief.organizationId, applicationId: app.id, kind: "charge", amountCents: app.amountCents + app.feeCents, ref: chargeRef, simulated },
-  });
+  if (!funded) return false;
   await notifyCreator(app.creatorId, {
     kind: "hire.funded",
     subject: `Paid into escrow: start "${app.brief.title}"`,
@@ -375,12 +387,102 @@ export async function markFunded(applicationId: string, chargeRef: string | null
   return true;
 }
 
+/**
+ * A Checkout session was paid. Normally that funds the hire. If the hire was cancelled while the
+ * Checkout page was still open, record the payment and send it straight back. Safe to repeat.
+ */
+export async function settleCheckout(applicationId: string, sessionId: string): Promise<void> {
+  const { paid, chargeId } = await stripe.chargeForCheckout(sessionId);
+  if (!paid) return;
+  if (!chargeId) throw new Error(`Checkout ${sessionId} is paid but has no charge yet`); // the webhook is retried
+  const app = await db.application.findUnique({ where: { id: applicationId }, include: { brief: true } });
+  if (app && (await markFunded(app.id, chargeId, false))) return;
+  const current = app && (await db.application.findUnique({ where: { id: app.id } }));
+  if (app && current?.chargeRef === chargeId) {
+    // Already recorded. Finish the refund if an earlier attempt failed.
+    if (current.hireStatus === "refunded") await settleRefund(app.id);
+    return;
+  }
+  if (app && current?.hireStatus === "refunded" && !current.chargeRef) {
+    const claimed = await db.$transaction(async (tx) => {
+      const { count } = await tx.application.updateMany({ where: { id: app.id, hireStatus: "refunded", chargeRef: null }, data: { chargeRef: chargeId } });
+      if (count) {
+        await tx.ledgerEntry.create({
+          data: { organizationId: app.brief.organizationId, applicationId: app.id, kind: "charge", amountCents: app.amountCents + app.feeCents, ref: chargeId },
+        });
+      }
+      return count > 0;
+    });
+    if (claimed) {
+      await audit(app.brief.organizationId, null, "hire.late_payment_refunded", "application", app.id);
+      await settleRefund(app.id);
+    }
+    return;
+  }
+  // No hire this payment can belong to: never keep it.
+  console.error("[marketplace] refunding a payment without a matching hire", { applicationId, chargeId });
+  await stripe.refundCharge(chargeId);
+}
+
+/**
+ * Return a refunded hire's escrow and record it. The status is claimed before any money moves, so
+ * a refund can't race a delivery or an approval. Returns false if Stripe failed; the cron retries it.
+ */
+async function settleRefund(applicationId: string): Promise<boolean> {
+  const app = await db.application.findUniqueOrThrow({ where: { id: applicationId }, include: { brief: true, ledger: true } });
+  if (app.hireStatus !== "refunded") return false;
+  if (!app.ledger.some((l) => l.kind === "charge") || app.ledger.some((l) => l.kind === "refund")) return true;
+  if (app.chargeRef) {
+    try {
+      await stripe.refundCharge(app.chargeRef);
+    } catch (e) {
+      console.error("[marketplace] refund failed, will retry", app.id, e);
+      return false;
+    }
+  }
+  await db.ledgerEntry.create({
+    data: { organizationId: app.brief.organizationId, applicationId: app.id, kind: "refund", amountCents: app.amountCents + app.feeCents, ref: app.chargeRef, simulated: !app.chargeRef },
+  });
+  return true;
+}
+
+/** Retry payouts and refunds that Stripe rejected or that were interrupted. Runs from the cron endpoint. */
+export async function retryMoneyMoves(): Promise<{ released: number; refunded: number }> {
+  let released = 0;
+  let refunded = 0;
+  const unpaid = await db.application.findMany({
+    where: { hireStatus: "approved", OR: [{ kind: "ai" }, { chargeRef: null }, { creator: { payoutsEnabled: true, stripeAccountId: { not: null } } }] },
+    select: { id: true },
+  });
+  for (const a of unpaid) if (await tryRelease(a.id, true)) released++;
+  const owed = await db.application.findMany({
+    where: { hireStatus: "refunded", ledger: { some: { kind: "charge" }, none: { kind: "refund" } } },
+    select: { id: true },
+  });
+  for (const a of owed) if (await settleRefund(a.id)) refunded++;
+  return { released, refunded };
+}
+
+/** releaseHire, but a Stripe failure leaves the hire "approved" for the cron to retry instead of throwing. */
+async function tryRelease(applicationId: string, notify = false): Promise<boolean> {
+  try {
+    if (!(await releaseHire(applicationId))) return false;
+  } catch (e) {
+    console.error("[marketplace] payout failed, will retry", applicationId, e);
+    return false;
+  }
+  if (notify) {
+    const app = await db.application.findUniqueOrThrow({ where: { id: applicationId }, include: { brief: true } });
+    await notifyCreator(app.creatorId, { kind: "hire.released", subject: `You've been paid for "${app.brief.title}"`, body: `${usd(app.amountCents)} is on its way to your bank.`, link: CREATOR_LINK });
+  }
+  return true;
+}
+
 /** After Stripe Checkout redirects back: confirm the payment without waiting for the webhook. */
 export async function confirmCheckout(orgId: string, applicationId: string) {
   const app = await appForOrg(orgId, applicationId);
   if (!app?.checkoutRef || app.hireStatus !== "awaiting_funding" || stripe.paymentsMode() !== "stripe") return;
-  const { paid, chargeId } = await stripe.chargeForCheckout(app.checkoutRef);
-  if (paid) await markFunded(app.id, chargeId, false);
+  await settleCheckout(app.id, app.checkoutRef);
 }
 
 export async function reviewSubmission(
@@ -425,7 +527,7 @@ export async function reviewSubmission(
  * Returns the new hire status, or null if the hire wasn't in a state that allows it.
  */
 export async function approveHire(applicationId: string, by: "brand" | "auto" | "admin", userId: string | null, feedback = ""): Promise<"approved" | "released" | null> {
-  const app = await db.application.findUnique({ where: { id: applicationId }, include: { brief: true } });
+  const app = await db.application.findUnique({ where: { id: applicationId }, include: { brief: true, creator: true } });
   if (!app) return null;
   const from = by === "admin" ? "disputed" : "submitted";
   const { count } = await db.application.updateMany({
@@ -439,18 +541,20 @@ export async function approveHire(applicationId: string, by: "brand" | "auto" | 
     await db.submission.update({ where: { id: latest.id }, data: { decision: "approved", feedback: note, decidedAt: new Date() } });
   }
   await audit(app.brief.organizationId, userId, by === "auto" ? "hire.auto_approved" : by === "admin" ? "hire.dispute_released" : "hire.approved", "application", app.id);
-  const released = await releaseHire(app.id);
+  const released = await tryRelease(app.id);
   if (by === "auto") {
     await notifyOrg(app.brief.organizationId, {
       kind: "hire.auto_approved",
       subject: `Video for "${app.brief.title}" approved automatically`,
-      body: `A delivered video went ${reviewDays()} days without a review, so it was approved and the creator was paid ${usd(app.amountCents)}.`,
+      body: `A delivered video went ${reviewDays()} days without a review, so it was approved${released ? ` and ${usd(app.amountCents)} was released` : `; ${usd(app.amountCents)} will be released to the creator`}.`,
       link: brandLink(app.brief.campaignId),
     });
   }
   await notifyCreator(app.creatorId, released
     ? { kind: "hire.released", subject: `You've been paid for "${app.brief.title}"`, body: `Your video was approved and ${usd(app.amountCents)} is on its way to your bank.`, link: CREATOR_LINK }
-    : { kind: "hire.approved", subject: `Video approved for "${app.brief.title}"`, body: `Your video was approved. Set up payouts on your dashboard to receive ${usd(app.amountCents)}.`, link: CREATOR_LINK });
+    : { kind: "hire.approved", subject: `Video approved for "${app.brief.title}"`, body: app.creator?.payoutsEnabled
+        ? `Your video was approved. Your ${usd(app.amountCents)} is being processed; we'll tell you when it's sent.`
+        : `Your video was approved. Set up payouts on your dashboard to receive ${usd(app.amountCents)}.`, link: CREATOR_LINK });
   return released ? "released" : "approved";
 }
 
@@ -489,12 +593,9 @@ export async function resolveDispute(adminUserId: string, applicationId: string,
     if (!r) return fail("This hire changed; reload and try again.", 409);
     hireStatus = r;
   } else {
-    if (app.chargeRef) await stripe.refundCharge({ applicationId: app.id, chargeId: app.chargeRef });
     const { count } = await db.application.updateMany({ where: { id: app.id, hireStatus: "disputed" }, data: { hireStatus: "refunded" } });
     if (!count) return fail("This hire changed; reload and try again.", 409);
-    await db.ledgerEntry.create({
-      data: { organizationId: app.brief.organizationId, applicationId: app.id, kind: "refund", amountCents: app.amountCents + app.feeCents, ref: app.chargeRef, simulated: !app.chargeRef },
-    });
+    await settleRefund(app.id);
     await audit(app.brief.organizationId, adminUserId, "hire.dispute_refunded", "application", app.id);
     hireStatus = "refunded";
   }
@@ -544,7 +645,7 @@ export async function releaseHire(applicationId: string): Promise<boolean> {
 /** Called when a creator's payouts become enabled: release everything waiting on them. */
 export async function releasePendingFor(creatorId: string) {
   const waiting = await db.application.findMany({ where: { creatorId, hireStatus: "approved" }, select: { id: true } });
-  for (const a of waiting) await releaseHire(a.id);
+  for (const a of waiting) await tryRelease(a.id, true);
 }
 
 /** Cancel a hire before any video is delivered; money in escrow goes back to the brand. */
@@ -553,12 +654,13 @@ export async function cancelHire(actor: Actor, applicationId: string): Promise<R
   const app = await appForOrg(actor.orgId, applicationId);
   if (!app) return fail("Hire not found", 404);
   if (app.hireStatus !== "awaiting_funding" && app.hireStatus !== "funded") return fail("A hire can only be cancelled before a video is delivered. Open a dispute instead.", 409);
-  if (app.hireStatus === "funded" && app.chargeRef) await stripe.refundCharge({ applicationId: app.id, chargeId: app.chargeRef });
-  const wasFunded = app.hireStatus === "funded";
   const { count } = await db.application.updateMany({ where: { id: app.id, hireStatus: app.hireStatus }, data: { hireStatus: "refunded", status: "rejected" } });
   if (!count) return fail("This hire changed; reload and try again.", 409);
-  if (wasFunded) {
-    await db.ledgerEntry.create({ data: { organizationId: actor.orgId, applicationId: app.id, kind: "refund", amountCents: app.amountCents + app.feeCents, ref: app.chargeRef, simulated: !app.chargeRef } });
+  if (app.hireStatus === "funded") await settleRefund(app.id);
+  else {
+    // The Checkout page may still be open in a tab. If it was paid a moment ago this fails, and settleCheckout refunds it.
+    const { checkoutRef } = await db.application.findUniqueOrThrow({ where: { id: app.id }, select: { checkoutRef: true } });
+    if (checkoutRef && stripe.paymentsMode() === "stripe") await stripe.expireCheckout(checkoutRef).catch(() => {});
   }
   await audit(actor.orgId, actor.userId, "hire.cancelled", "application", app.id);
   await notifyCreator(app.creatorId, { kind: "hire.cancelled", subject: `"${app.brief.title}" was cancelled`, body: `The brand cancelled this hire before delivery. Please don't start or continue work on it.`, link: CREATOR_LINK });
@@ -600,11 +702,15 @@ export async function rateHire(actor: Actor, applicationId: string, rating: unkn
 /* AI hires: the roster model's video is rendered by the video pipeline */
 /* ------------------------------------------------------------------ */
 
+const NO_FINALS = "AI video production isn't set up on this server yet, so this hire can't be made.";
+
 /** Render a paid AI hire's video from one of the campaign's scripts. Paid hires don't use the plan's video quota. */
 export async function produceAiVideo(actor: Actor, applicationId: string, scriptIndex: unknown): Promise<Result<{ jobId: string }>> {
   const app = await appForOrg(actor.orgId, applicationId);
   if (!app || app.kind !== "ai" || app.status !== "accepted" || !app.modelId || !app.style) return fail("AI hire not found. Accept the applicant first.", 404);
   if (app.hireStatus !== "funded" && app.hireStatus !== "revision_requested") return fail("Pay for this hire before producing its video.", 409);
+  // Without a video model the pipeline renders a silent still preview. Fine for trying the flow with simulated money only.
+  if (app.chargeRef && !finalsAvailable()) return fail(`${NO_FINALS} Cancel it for a full refund.`, 501);
   const i = Number(scriptIndex ?? 0);
   const scripts = ((await currentSections(app.brief.campaignId)).scripts?.content as { scripts?: unknown[] } | undefined)?.scripts ?? [];
   if (!Number.isInteger(i) || !scripts[i]) return fail("Generate the campaign's scripts first, then pick one.");
@@ -630,9 +736,11 @@ export async function syncAiDeliveries(briefId: string) {
   for (const a of apps) {
     const job = await db.aIJob.findUnique({ where: { id: a.videoJobId! } });
     if (job?.status !== "succeeded") continue;
+    const preview = (job.outputData as { preview?: boolean } | null)?.preview === true;
+    if (preview && a.chargeRef) continue; // a preview is never a paid delivery
     const url = `/api/videos/${job.id}`;
     if (await db.submission.findFirst({ where: { applicationId: a.id, videoUrl: url } })) continue;
     const { count } = await db.application.updateMany({ where: { id: a.id, hireStatus: a.hireStatus }, data: { hireStatus: "submitted" } });
-    if (count) await db.submission.create({ data: { applicationId: a.id, videoUrl: url, note: "Rendered by UGC Market. Carries the AI-generated label." } });
+    if (count) await db.submission.create({ data: { applicationId: a.id, videoUrl: url, note: preview ? "Preview only (still image, no speech): no video model is set up on this server." : "Rendered by UGC Market. Carries the AI-generated label." } });
   }
 }

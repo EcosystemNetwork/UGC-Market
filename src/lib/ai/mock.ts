@@ -400,14 +400,45 @@ export function mockSection<K extends SectionKey>(
           { criterion: "Brief completeness", score: input.product.benefits && input.product.usps ? 8 : 6, explanation: "Completeness depends on benefits and USPs supplied; fill both for stronger talking points." },
           { criterion: "Production feasibility", score: 9, explanation: "Everything can be shot on a phone at home." },
         ],
-        complianceFlags: input.product.limitations
-          ? [{ issue: "Product limitations stated", location: "Brief › prohibited claims", fix: "Confirm creators are told not to imply the limitation doesn't exist." }]
-          : [],
+        complianceFlags: [
+          ...riskyClaims(input),
+          ...(input.product.limitations
+            ? [{ issue: "Product limitations stated", location: "Brief › prohibited claims", fix: "Confirm creators are told not to imply the limitation doesn't exist." }]
+            : []),
+        ],
         requiredDisclosures: [disclosure],
-        summary: "Generated offline from templates. Connect Claude for tailored concepts and a model-written quality review.",
+        summary: "Generated offline from templates. The compliance check only looked for common risky phrases in your product details, so have someone review every claim. Connect Claude for tailored concepts and a model-written quality review.",
       } as SectionContent<K>;
   }
   throw new Error(`unknown section ${key}`);
+}
+
+/* Offline compliance check: common risky phrases in the facts the brand typed in, which the scripts repeat. */
+
+const RISKY: { why: string; re: RegExp; fix: string }[] = [
+  { why: "Medical claim", re: /\b(cur(e|es|ed|ing)|heal(s|ed|ing)?|treat(s|ed|ing)?|diagnos\w+|prevent(s|ed|ing)?)\b/i, fix: "Remove it unless the product is approved to make this claim, or describe what the product is instead." },
+  { why: "Promised result within a set time", re: /\b(after|within|in)\s+(just\s+|only\s+)?(\d+|one|two|three|four|five|six|seven|a few)\s+(hours?|days?|weeks?|months?|uses?)\b/i, fix: "Remove the timeline, or keep evidence that typical customers get this result." },
+  { why: "Guarantee or absolute claim", re: /\b(guarantee[sd]?|risk[- ]free|100\s?%|miracle|permanent(ly)?|instant(ly)?)(?!\w)/i, fix: "Soften it, or state the exact terms and keep evidence." },
+  { why: "Proof claim", re: /\b(clinically|scientifically|dermatologist|doctor)[- ](proven|tested|recommended|approved)\b/i, fix: "Keep the study or approval on file before anyone says this on camera." },
+  { why: "Money or weight-loss claim", re: /\b(lose|lost|earn|make|save)\s+(up to\s+)?(\$\s?\d|\d+\s?(lbs?|pounds|kg|kilos|dollars))/i, fix: "Keep evidence of typical results, or remove the number." },
+];
+
+function riskyClaims(input: CampaignInput) {
+  const fields: [string, string][] = [
+    ["Product › benefits", input.product.benefits],
+    ["Product › unique selling propositions", input.product.usps],
+    ["Product › description", input.product.description],
+  ];
+  return fields.flatMap(([location, text]) =>
+    text
+      .split(/\n|(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .flatMap((s) => {
+        const hits = RISKY.filter((r) => r.re.test(s));
+        return hits.length ? [{ issue: `${hits.map((h) => h.why).join("; ")}: "${s.slice(0, 120)}"`, location, fix: hits.map((h) => h.fix).join(" ") }] : [];
+      }),
+  );
 }
 
 /* Heuristic offline transforms */

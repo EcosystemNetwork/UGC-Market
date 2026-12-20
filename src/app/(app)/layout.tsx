@@ -14,10 +14,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="no-print bg-night text-white md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0">
         <div className="flex h-full flex-col gap-6 p-4 md:overflow-y-auto">
-          <Link href="/dashboard" className="inline-flex items-center gap-2.5 px-1 font-semibold tracking-tight">
-            <BrandMark />
-            UGC Market
-          </Link>
+          <div className="flex items-center justify-between">
+            <Link href="/dashboard" className="inline-flex items-center gap-2.5 px-1 font-semibold tracking-tight">
+              <BrandMark />
+              UGC Market
+            </Link>
+            {/* The sidebar footer, with its own sign-out button, is hidden on phones. */}
+            <form action="/api/auth/signout" method="post" className="md:hidden">
+              <button className="rounded-md px-3 py-2 text-sm text-white/75 transition hover:bg-white/10 hover:text-white">Sign out</button>
+            </form>
+          </div>
           <AppNav />
 
           <div className="mt-auto hidden space-y-3 md:block">

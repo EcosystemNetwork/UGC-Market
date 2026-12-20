@@ -127,7 +127,8 @@ export function VideosPanel({
             </label>
           </div>
 
-          <fieldset>
+          {/* Fieldsets default to min-width: min-content, which would stretch the page instead of scrolling the list. */}
+          <fieldset className="min-w-0">
             <legend className="text-sm font-medium">Presenter</legend>
             <ul className="mt-2 flex gap-3 overflow-x-auto pb-2">
               {presenters.map((p) => {

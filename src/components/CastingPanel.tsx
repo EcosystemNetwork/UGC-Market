@@ -89,7 +89,7 @@ export function CastingPanel({
             const key = `${m.id}:${style}`;
             const on = listed.has(key);
             return (
-              <li key={m.id} className="card flex gap-4 p-4">
+              <li key={m.id} className="card flex min-w-0 gap-4 p-4">
                 {/* eslint-disable-next-line @next/next/no-img-element -- remote LOAR file store */}
                 {opt && <img src={opt.previewUrl} alt={`${m.name}, ${opt.label}`} loading="lazy" className="h-28 w-24 shrink-0 rounded-md object-cover object-top" />}
                 <div className="flex min-w-0 flex-1 flex-col gap-2 text-sm">
