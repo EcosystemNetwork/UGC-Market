@@ -31,7 +31,7 @@ Engineering spec, gap list and Supabase target schema: [docs/SPEC.md](docs/SPEC.
 ```bash
 npm install
 cp .env.example .env        # then set SESSION_SECRET (openssl rand -hex 32)
-npx prisma db push          # creates prisma/dev.db (SQLite)
+npx prisma db push          # creates the tables (set DATABASE_URL to a Postgres database first)
 npm run dev                 # http://localhost:3000
 ```
 
@@ -50,8 +50,9 @@ A campaign can be posted as a **paid brief**: price per creator, number of creat
 - **Directory.** `/creators` lists human creators and the AI roster with filters (type, platform, max price, location, verified). "Verified" means Stripe verified the creator's payout identity.
 - **Deliveries.** Creators upload the video file (MP4, MOV or WebM, up to 500 MB, `MAX_DELIVERY_MB`) or share a link. Uploads stream to `DELIVERY_STORAGE_DIR` (default `storage/deliveries/`), are checked by their bytes, and are served with Range support only to the hiring brand, the creator and platform admins.
 - **Review window.** A delivered video the brand doesn't review within 4 days (`MARKETPLACE_REVIEW_DAYS`) is approved and paid automatically; both sides see the deadline. The sweep runs when brief or creator pages load, and from `/api/cron/marketplace` (call it hourly with `Authorization: Bearer $CRON_SECRET`). Disputed hires are never auto-approved. The same cron call retries payouts and refunds Stripe rejected, so it must be scheduled before taking real payments.
-- **Disputes.** Either side can open one; the money stays in escrow. Platform admins resolve them at `/admin/disputes` by paying the creator or refunding the brand, with a note sent to both. Make someone an admin with `npx tsx prisma/make-admin.ts <email>`.
-- **Notifications.** Each step (new applicant, hired, paid into escrow, video delivered, revision, approved or paid, cancelled, dispute opened or resolved) is stored as a `Notification` and emailed after the response through Resend when `RESEND_API_KEY` and `EMAIL_FROM` are set. Without a key they're logged in dev. Creators see theirs under Updates on `/creator`.
+- **Disputes.** Either side can open one; the money stays in escrow. Platform admins resolve them at `/admin/disputes` by paying the creator or refunding the brand, with a note sent to both. The submitted video, uploaded or AI-rendered, plays on that page. Make someone an admin with `npx tsx prisma/make-admin.ts <email>`.
+- **Notifications.** Each step (new applicant, hired, paid into escrow, video delivered, revision, approved or paid, cancelled, dispute opened or resolved) is stored as a `Notification` and emailed after the response through Resend when `RESEND_API_KEY` and `EMAIL_FROM` are set. Without a key they're logged in dev. Creators see theirs under Updates on `/creator`; brand members see theirs on `/updates`, with an unread count in the sidebar.
+- **File storage.** Rendered videos, deliveries and product images go to local disk by default. Set `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (plus `S3_REGION` and `S3_ENDPOINT` for R2, Supabase, MinIO and others) to keep them in a private S3-compatible bucket ([src/lib/storage.ts](src/lib/storage.ts)). The app still checks access and streams the files itself. Files already on disk keep working; move them with `npx tsx --env-file=.env prisma/move-storage-to-bucket.ts`.
 - **AI agents.** Owners and admins create keys under Settings → Agent access. Agents use REST (`/api/v1/creators`, `/api/v1/briefs`, `/api/v1/applications/:id`) or MCP (`/api/mcp`, stateless Streamable HTTP). They can search, draft briefs, accept, request revisions and recommend a release; **publishing, paying, cancelling and releasing always wait for a person in the app.** Setup guide: `/for-agents`.
 
 ## Atlassian app (Jira, Confluence, Rovo)
@@ -62,15 +63,15 @@ A campaign can be posted as a **paid brief**: price per creator, number of creat
 
 | Gap | Where |
 |---|---|
-| Postgres instead of SQLite | `prisma/schema.prisma`: set `provider = "postgresql"` and re-add `@default` values on the `Json` columns |
+| Schema changes | `prisma db push` applies `schema.prisma` directly and refuses destructive changes; move to `prisma migrate` before changing live tables. The older design in `supabase/migrations/` isn't used |
 | Payments (Stripe) | `/api/billing` switches plans without charging and refuses in production. Marketplace escrow follows Stripe's documented REST API but hasn't been run with a real key yet; do a test-mode hire end to end (Checkout → webhook → transfer) before launch |
-| Marketplace operations | Delivered videos live on local disk like rendered ones; move them to S3-compatible storage. Set `CRON_SECRET` and schedule `/api/cron/marketplace`. Verify a sending domain for `EMAIL_FROM` in Resend. Brands have no in-app notification list yet (they get email) |
+| Marketplace operations | Set `CRON_SECRET` and schedule `/api/cron/marketplace`. Verify a sending domain for `EMAIL_FROM` in Resend. |
 | Background worker | Jobs run in-process via `after()`. Needs a long-lived Node server. On serverless, move `runGeneration` to a queue/worker. Jobs stuck over 15 min are marked failed. |
 | Rate limiting | In-memory, single instance ([src/lib/rate-limit.ts](src/lib/rate-limit.ts)); use Redis when scaling out |
-| File uploads | Logos, product images and references are URL fields; S3-compatible storage not yet wired |
+| File uploads | Product images are uploaded (same storage as videos); logos and references are still URL fields |
 | Team invites, email verification, password reset | Not built |
 | PDF | Browser print-to-PDF, not server-rendered |
-| Video storage | MP4s go to local disk (`VIDEO_STORAGE_DIR`); move them to S3-compatible storage. Renders run in-process for several minutes, so they need the background worker above even more |
+| Video storage | MP4s stay on local disk unless the `S3_*` settings are set. Bucket storage is tested against a fake S3 server and its request signing matches AWS's botocore, but it hasn't been run with a real bucket yet. Renders run in-process for several minutes, so they need the background worker above even more |
 | Live video provider | The Pollo path follows [Pollo's documented API](https://docs.pollo.ai) but hasn't been run with a real key yet; run one render and check cost and lip-sync before launch. Pollo downloads first frames from this app (`/api/render-frames/…`), so finals need a public https `PUBLIC_MEDIA_URL` or `APP_URL`; on localhost, use a tunnel |
 
 ## Layout

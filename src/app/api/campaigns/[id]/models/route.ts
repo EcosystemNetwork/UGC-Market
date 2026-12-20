@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { apiCtx, err, json, readJson } from "@/lib/http";
 import { findCampaign } from "@/lib/campaigns";
 import { audit } from "@/lib/audit";
+import { applyShortlistedModel, withdrawShortlistedModel } from "@/lib/marketplace/service";
 import { BOOKING_SOURCES, bookabilityProblems, isModelStyle, jsonStrings, type BookingSource } from "@/lib/models";
 
 type Body = { modelId?: unknown; style?: unknown; source?: unknown; reason?: unknown };
@@ -65,6 +66,7 @@ export async function POST(req: Request, { params }: RouteContext<"/api/campaign
     create: { campaignId: c.id, modelId: model.id, style, source, status: "booked", reason },
     update: { status: "booked" },
   });
+  await applyShortlistedModel(c.id, model.id, style, reason);
   await audit(ctx.org.id, ctx.user.id, "campaign.model_shortlisted", "campaign", c.id);
   return json({ ok: true });
 }
@@ -83,6 +85,7 @@ export async function DELETE(req: Request, { params }: RouteContext<"/api/campai
     data: { status: "removed" },
   });
   if (count === 0) return err("That model isn't on the shortlist.", 404);
+  await withdrawShortlistedModel(c.id, modelId, style);
   await audit(ctx.org.id, ctx.user.id, "campaign.model_removed", "campaign", c.id);
   return json({ ok: true });
 }

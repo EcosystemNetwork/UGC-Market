@@ -29,19 +29,22 @@ Code: [src/index.js](src/index.js) (resolvers and Rovo action handlers), [src/li
 UGC Market runs at https://ugc-market-app-production.up.railway.app (Railway project `ugc-market`), and [manifest.yml](manifest.yml) already points there.
 
 1. Sign up there, finish onboarding, then Settings → Agent access → create a key (`ugcm_…`).
+The Forge app is registered (Developer Space "UGC Market") and deployed to production. To redeploy or install elsewhere:
+
 2. Create an Atlassian API token at https://id.atlassian.com/manage-profile/security/api-tokens. Then, with Node 24 (Forge CLI 16 rejects Node 22.23.2):
    ```bash
    cd forge && npm install
    alias forge='npx -y node@24 node_modules/@forge/cli/out/bin/cli.js'
    forge login
-   forge register "UGC Market"        # replaces app.id in manifest.yml
    forge lint
    forge deploy -e production
-   forge install -e production -p Jira -s <you>.atlassian.net
-   forge install -e production -p Confluence -s <you>.atlassian.net
+   forge install -d -e production -p Jira         # -d = the Atlassian demo site; or -s <you>.atlassian.net
+   forge install -d -e production -p Confluence
    ```
 3. Jira: **Apps → Manage apps → UGC Market**. Confluence: **Settings → UGC Market**. Paste the URL and key, then **Save and test**. Do this in both products.
-4. For judges: get the shareable install link from the Atlassian developer console (Distribution → Sharing).
+4. For judges: turn on sharing and copy the install link in the [developer console](https://developer.atlassian.com/console/myapps/ae7de4c4-5bff-4677-88bd-ec07c07ac28f/manage/distribution).
+
+**The live server uses Neon Postgres** (`DATABASE_URL` on Railway). Uploads and videos stay on the `/data` volume, which also keeps the old SQLite database as a backup.
 
 To update the server, run this from the repo root. Always pass the project: the CLI may be linked to a different one.
 
@@ -55,7 +58,9 @@ Tests: `npm test` (text/ADF helpers). Backend tests for `/api/v1/briefs/from-doc
 
 - [x] Public UGC Market URL
 - [ ] `ANTHROPIC_API_KEY` set on Railway (without it a simple offline extractor is used, not Claude)
-- [ ] `forge register` + `forge deploy -e production`, installed on a test site with sample data
+- [x] Registered and deployed to production
+- [x] Installed on the demo site, one-atlas-q8w2b.atlassian.net (Jira and Confluence)
+- [ ] Connected with a UGC Market API key in both products
 - [ ] Install link for judges (Developer Console → Distribution)
 - [ ] Demo video **under 5 minutes** on YouTube (script below)
 - [ ] Devpost: category (software teams or business teams), and the Rovo agent bonus

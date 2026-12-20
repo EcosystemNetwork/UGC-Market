@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { getUsage } from "@/lib/plans";
 import { AppNav } from "@/components/AppNav";
 import { BrandMark } from "@/components/marketing/SiteHeader";
@@ -7,6 +8,7 @@ import { BrandMark } from "@/components/marketing/SiteHeader";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireCtx();
   const usage = await getUsage(ctx.org.id).catch(() => null);
+  const unread = await db.notification.count({ where: { userId: ctx.user.id, readAt: null } }).catch(() => 0);
   const initials = (ctx.user.name || ctx.user.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const videoPct = usage ? Math.min(100, Math.round((usage.videos / Math.max(1, usage.limits.videosPerMonth)) * 100)) : 0;
 
@@ -24,7 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <button className="rounded-md px-3 py-2 text-sm text-white/75 transition hover:bg-white/10 hover:text-white">Sign out</button>
             </form>
           </div>
-          <AppNav />
+          <AppNav unread={unread} />
 
           <div className="mt-auto hidden space-y-3 md:block">
             {usage && (

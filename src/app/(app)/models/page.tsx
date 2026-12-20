@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { requireCtx } from "@/lib/auth";
+import { canEdit, requireCtx } from "@/lib/auth";
+import { OwnModels, type OwnModel } from "@/components/OwnModels";
 import { db } from "@/lib/db";
 import { CORE_ROSTER_SIZE, MODEL_STYLE_KEYS, MODEL_STYLES, filterRoster, jsonStrings, styleLabel } from "@/lib/models";
 
@@ -9,7 +10,7 @@ export const metadata = { title: "Models" };
 const options = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 
 export default async function Models({ searchParams }: PageProps<"/models">) {
-  await requireCtx();
+  const ctx = await requireCtx();
   const sp = await searchParams;
   const one = (k: string) => (typeof sp[k] === "string" ? sp[k].trim() : "");
   const query = { q: one("q"), platform: one("platform"), age: one("age"), tone: one("tone") };
@@ -20,6 +21,22 @@ export default async function Models({ searchParams }: PageProps<"/models">) {
     orderBy: { coreRank: "asc" },
     include: { styles: true },
   });
+  const ownRows = await db.ugcModel.findMany({
+    where: { ownerOrgId: ctx.org.id, isCore: false, status: { in: ["active", "paused"] } },
+    orderBy: { createdAt: "desc" },
+    include: { styles: { where: { status: "ready", previewUrl: { not: null } } } },
+  });
+  const ownModels: OwnModel[] = ownRows.map((m) => ({
+    id: m.id,
+    name: m.name,
+    ageRange: m.ageRange,
+    status: m.status,
+    realPerson: m.origin === "real_person",
+    consentUrl: canEdit(ctx) ? m.consentRef : null,
+    styles: m.styles
+      .map((s) => ({ style: s.style, previewUrl: s.previewUrl! }))
+      .sort((a, b) => MODEL_STYLE_KEYS.indexOf(a.style as never) - MODEL_STYLE_KEYS.indexOf(b.style as never)),
+  }));
   const models = rows.map((m) => ({ ...m, niches: jsonStrings(m.niches), platforms: jsonStrings(m.platforms), tone: jsonStrings(m.tone) }));
   const shown = filterRoster(models, query);
   const selects = [
@@ -33,9 +50,12 @@ export default async function Models({ searchParams }: PageProps<"/models">) {
     <div className="mx-auto max-w-6xl px-6 py-10">
       <h1 className="text-2xl font-semibold tracking-tight">Models</h1>
       <p className="mt-1 text-muted">
-        {models.length} of {CORE_ROSTER_SIZE} core UGC creators are live. Every model is an original, openly-AI character.
+        {models.length} of {CORE_ROSTER_SIZE} core UGC creators are live. Every core model is an original, openly-AI character.
       </p>
 
+      <OwnModels models={ownModels} readOnly={!canEdit(ctx)} />
+
+      <h2 className="mt-10 text-lg font-semibold tracking-tight">Core roster</h2>
       {models.length > 0 && (
         <>
           {/* Keyed by the query so Reset and back/forward also reset the uncontrolled inputs. */}

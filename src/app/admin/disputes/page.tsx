@@ -50,6 +50,7 @@ export default async function Disputes() {
                       <li key={s.id}>
                         v{i + 1} ({day(s.createdAt)}): <a href={s.videoUrl} target="_blank" rel="noreferrer noopener" className="underline">open video</a>
                         {s.decision && <span className="text-muted"> · {s.decision}{s.feedback ? `: ${s.feedback}` : ""}</span>}
+                        {s.videoUrl.startsWith("/api/") && <video src={s.videoUrl} controls preload="none" className="my-2 aspect-[9/16] w-40 rounded-md bg-black" />}
                       </li>
                     ))}
                   </ol>

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -8,7 +8,8 @@ import { derivedColumns, findCampaign } from "@/lib/campaigns";
 import { normalizeInput } from "@/lib/campaign-schema";
 import { audit } from "@/lib/audit";
 import { rateLimit } from "@/lib/rate-limit";
-import { MAX_PRODUCT_IMAGES, MAX_UPLOAD_BYTES, UPLOAD_PREFIX, imageExt, imageList, uploadName, uploadPath } from "@/lib/uploads";
+import { CONTENT_TYPES, MAX_PRODUCT_IMAGES, MAX_UPLOAD_BYTES, UPLOAD_PREFIX, imageExt, imageList, uploadFile, uploadName } from "@/lib/uploads";
+import { deleteStored, moveToBucket } from "@/lib/storage";
 
 async function saveImages(campaignId: string, input: ReturnType<typeof normalizeInput>, images: string[]) {
   input.product.images = images.join("\n");
@@ -61,10 +62,16 @@ export async function POST(req: Request, { params }: RouteContext<"/api/campaign
     const ext = imageExt(buf);
     if (!ext) return err(`${f.name} isn't a JPEG, PNG, WebP or GIF image.`);
     const name = `${randomUUID()}.${ext}`;
-    const dest = uploadPath(ctx.org.id, name);
+    const dest = uploadFile(ctx.org.id, name);
     if (!dest) return err("Invalid storage path.", 500);
-    await mkdir(path.dirname(dest), { recursive: true });
-    await writeFile(dest, buf);
+    await mkdir(path.dirname(dest.local), { recursive: true });
+    await writeFile(dest.local, buf);
+    try {
+      await moveToBucket(dest, CONTENT_TYPES[ext]);
+    } catch (e) {
+      console.error("[uploads] upload to storage", e);
+      return err(`Couldn't store ${f.name}. Try again in a minute.`, 502);
+    }
     added.push(`${UPLOAD_PREFIX}${name}`);
   }
   images.push(...added);
@@ -87,13 +94,13 @@ export async function DELETE(req: Request, { params }: RouteContext<"/api/campai
   if (!images.includes(ref)) return err("That image isn't on this campaign.", 404);
   await saveImages(c.id, input, images.filter((i) => i !== ref));
   const name = uploadName(ref);
-  const file = name ? uploadPath(ctx.org.id, name) : null;
+  const file = name ? uploadFile(ctx.org.id, name) : null;
   // Another campaign (a duplicate) may still use the same upload.
   if (file) {
     const rest = await db.campaign.findMany({ where: { organizationId: ctx.org.id, id: { not: c.id } }, select: { input: true } });
     const templates = await db.campaignTemplate.findMany({ where: { organizationId: ctx.org.id }, select: { templateData: true } });
     const inUse = [...rest.map((r) => r.input), ...templates.map((t) => t.templateData)].some((v) => JSON.stringify(v).includes(ref));
-    if (!inUse) await unlink(file).catch(() => {});
+    if (!inUse) await deleteStored(file).catch((e) => console.error("[uploads] delete", e));
   }
   return json({ images: images.filter((i) => i !== ref) });
 }

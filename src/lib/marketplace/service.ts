@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { normalizeInput, PLATFORMS } from "@/lib/campaign-schema";
-import { jsonStrings, MODEL_STYLE_KEYS, recommendModels } from "@/lib/models";
+import { bookabilityProblems, jsonStrings, MODEL_STYLE_KEYS, recommendModels } from "@/lib/models";
 import { runVideoRender, type VideoInput } from "@/lib/video/pipeline";
 import { currentSections } from "@/lib/sections";
 import { feeBps, feeFor, MAX_PRICE_CENTS, MAX_REVISIONS, MAX_SLOTS, MIN_PRICE_CENTS, OPEN_TO, parseUsd, usd, type OpenTo } from "./fees";
@@ -188,7 +188,9 @@ export async function closeBrief(actor: Actor, briefId: string): Promise<Result>
   if (!count) return fail("The brief isn't open.", 409);
   // Pending applicants are told no; hires already accepted continue.
   const pending = await db.application.findMany({ where: { briefId: b.id, status: "applied", kind: "human" }, select: { creatorId: true } });
-  await db.application.updateMany({ where: { briefId: b.id, status: "applied" }, data: { status: "rejected" } });
+  await db.application.updateMany({ where: { briefId: b.id, status: "applied", kind: "human" }, data: { status: "rejected" } });
+  // Roster models step back instead, so they can apply again if the brief reopens.
+  await db.application.updateMany({ where: { briefId: b.id, status: "applied", kind: "ai" }, data: { status: "withdrawn" } });
   await audit(actor.orgId, actor.userId, "brief.closed", "brief", b.id);
   for (const a of pending) {
     await notifyCreator(a.creatorId, { kind: "application.closed", subject: `"${b.title}" has closed`, body: `The brand closed "${b.title}" without selecting your application. Thanks for applying.`, link: "/briefs" });
@@ -211,23 +213,52 @@ export async function autoApplyRoster(briefId: string) {
     input,
     { limit: AI_AUTO_APPLY },
   );
-  // Models the brand already shortlisted for this campaign apply first, in the style they picked.
-  const shortlisted = await db.campaignModel.findMany({ where: { campaignId: b.campaignId, status: { in: ["proposed", "booked"] } } });
-  const picks = new Map<string, { style: string; pitch: string }>();
-  for (const s of shortlisted) picks.set(s.modelId, { style: s.style, pitch: s.reason ?? "Shortlisted by your team" });
+  // Models the brand already shortlisted for this campaign apply first, in every style they picked.
+  // `roster` holds only bookable models and ready styles, so a model paused since then is skipped.
+  const byId = new Map(roster.map((m) => [m.id, m]));
+  const shortlisted = await db.campaignModel.findMany({
+    where: { campaignId: b.campaignId, status: { in: ["proposed", "booked"] } },
+    orderBy: { createdAt: "asc" },
+  });
+  const picked = new Set<string>();
+  for (const s of shortlisted) {
+    if (!byId.get(s.modelId)?.styles.some((st) => st.style === s.style)) continue;
+    picked.add(s.modelId);
+    await applyModel(b, s.modelId, s.style, s.reason ?? SHORTLIST_PITCH, ["withdrawn"]);
+  }
   for (const r of ranked) {
-    if (picks.has(r.model.id)) continue;
+    if (picked.has(r.model.id)) continue;
     const style = [...r.model.styles].sort((a, c) => MODEL_STYLE_KEYS.indexOf(a.style as never) - MODEL_STYLE_KEYS.indexOf(c.style as never))[0]?.style;
-    if (style) picks.set(r.model.id, { style, pitch: r.reasons.join(" · ") || "General fit for this brief" });
+    if (style) await applyModel(b, r.model.id, style, r.reasons.join(" · ") || "General fit for this brief", ["withdrawn"]);
   }
-  const fee = feeFor(b.priceCents, b.feeBps);
-  for (const [modelId, p] of picks) {
-    await db.application.upsert({
-      where: { briefId_modelId_style: { briefId: b.id, modelId, style: p.style } },
-      create: { briefId: b.id, kind: "ai", modelId, style: p.style, pitch: p.pitch.slice(0, 500), amountCents: b.priceCents, feeCents: fee },
-      update: {},
-    });
-  }
+}
+
+const SHORTLIST_PITCH = "Shortlisted by your team";
+
+/** Put a roster model's application in. An existing one is only revived from the statuses in `revive`. */
+async function applyModel(b: { id: string; priceCents: number; feeBps: number }, modelId: string, style: string, pitch: string, revive: string[]) {
+  const data = { pitch: pitch.slice(0, 500), amountCents: b.priceCents, feeCents: feeFor(b.priceCents, b.feeBps) };
+  await db.application.upsert({
+    where: { briefId_modelId_style: { briefId: b.id, modelId, style } },
+    create: { briefId: b.id, kind: "ai", modelId, style, ...data },
+    update: {},
+  });
+  await db.application.updateMany({ where: { briefId: b.id, modelId, style, status: { in: revive } }, data: { ...data, status: "applied" } });
+}
+
+/**
+ * The brand shortlisted a model (already checked as bookable). If the campaign's brief is open to
+ * AI models, it applies right away, even if the brand had turned it down before.
+ */
+export async function applyShortlistedModel(campaignId: string, modelId: string, style: string, pitch: string | null) {
+  const b = await db.brief.findUnique({ where: { campaignId } });
+  if (!b || b.status !== "open" || b.openTo === "human") return;
+  await applyModel(b, modelId, style, pitch ?? SHORTLIST_PITCH, ["withdrawn", "rejected"]);
+}
+
+/** The brand took a model off the shortlist: its pending application goes too. Hires are left alone. */
+export async function withdrawShortlistedModel(campaignId: string, modelId: string, style: string) {
+  await db.application.updateMany({ where: { brief: { campaignId }, kind: "ai", modelId, style, status: "applied" }, data: { status: "withdrawn" } });
 }
 
 /* ------------------------------------------------------------------ */
@@ -294,7 +325,7 @@ export async function submitVideo(creatorId: string, applicationId: string, vide
 async function appForOrg(orgId: string, applicationId: string) {
   return db.application.findFirst({
     where: { id: applicationId, brief: { organizationId: orgId } },
-    include: { brief: true, creator: true, model: true },
+    include: { brief: true, creator: true, model: { include: { styles: true } } },
   });
 }
 
@@ -309,6 +340,15 @@ export async function decideApplication(actor: Actor, applicationId: string, dec
     return { ok: true };
   }
   if (app.brief.status !== "open") return fail("Open the brief before hiring.", 409);
+  if (app.model) {
+    // The model may have been paused, or lost its consent or style, since it applied.
+    const m = app.model;
+    const problems = bookabilityProblems(
+      { ...m, languages: jsonStrings(m.languages), niches: jsonStrings(m.niches), platforms: jsonStrings(m.platforms), tone: jsonStrings(m.tone) },
+      app.style ?? undefined,
+    );
+    if (problems.length) return fail(`${m.name} can't be hired: ${problems.join("; ")}.`, 409);
+  }
   const hired = await db.application.count({ where: { briefId: app.briefId, status: "accepted" } });
   if (hired >= app.brief.slots) return fail(`All ${app.brief.slots} slots are filled. Add a slot to hire more.`, 409);
   const { count } = await db.application.updateMany({

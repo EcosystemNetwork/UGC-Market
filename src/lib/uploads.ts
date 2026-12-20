@@ -1,8 +1,9 @@
 import "server-only";
 import path from "node:path";
+import type { Stored } from "./storage";
 
 /**
- * Product images brands upload. Stored on disk per organization:
+ * Product images, own-model images and signed consent files (PDF) brands upload. Stored on disk per organization:
  *   <UPLOAD_STORAGE_DIR>/<orgId>/<uuid>.<ext>
  * and referenced from campaign input as "/api/uploads/<uuid>.<ext>". The serving route only
  * ever looks in the requesting member's own organization folder, so refs can't cross tenants.
@@ -12,9 +13,9 @@ export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 export const MAX_PRODUCT_IMAGES = 8;
 export const UPLOAD_PREFIX = "/api/uploads/";
 
-const NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/;
+const NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif|pdf)$/;
 
-export const CONTENT_TYPES: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
+export const CONTENT_TYPES: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", pdf: "application/pdf" };
 
 export function uploadsRoot() {
   return path.resolve(process.env.UPLOAD_STORAGE_DIR || path.join(process.cwd(), "storage", "uploads"));
@@ -33,6 +34,12 @@ export function uploadPath(orgId: string, name: string): string | null {
   const root = uploadsRoot();
   const p = path.resolve(root, orgId, name);
   return p.startsWith(root + path.sep) ? p : null;
+}
+
+/** Where an upload is stored (disk path and bucket key), or null for anything invalid. */
+export function uploadFile(orgId: string, name: string): Stored | null {
+  const local = uploadPath(orgId, name);
+  return local ? { key: `uploads/${orgId}/${name}`, local } : null;
 }
 
 /** File extension from magic bytes (JPEG, PNG, GIF, WebP), or null. */

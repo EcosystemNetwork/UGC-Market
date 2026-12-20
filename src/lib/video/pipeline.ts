@@ -1,5 +1,5 @@
 import "server-only";
-import { copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
@@ -18,7 +18,8 @@ import { getPreviewProvider, getVideoProvider } from "./provider";
 import { MAX_VIDEO_SHOTS, refundVideoCredit, type VideoBilling } from "../plans";
 import { downloadImage } from "./fetch";
 import { TEMPLATE_SYSTEM, findTemplate, mockFromTemplate, templateBrief } from "./templates";
-import { imageList, uploadName, uploadPath } from "../uploads";
+import { imageList, uploadFile, uploadName } from "../uploads";
+import { copyStoredTo, moveToBucket, type Stored } from "../storage";
 import { finishGeneration } from "../generations";
 
 export const VIDEO_STAGE_LABELS: Record<string, string> = {
@@ -89,6 +90,12 @@ export function videoPath(rel: string): string | null {
   return p.startsWith(root + path.sep) ? p : null;
 }
 
+/** Where a finished video is stored (disk path and bucket key), or null for an invalid path. */
+export function videoFile(rel: string): Stored | null {
+  const local = videoPath(rel);
+  return local ? { key: `videos/${rel}`, local } : null;
+}
+
 /** Video renders run longer than text jobs; fail ones left running by a restart. */
 export async function reapStaleVideoJobs(campaignId: string) {
   const cutoff = new Date(Date.now() - 45 * 60 * 1000);
@@ -152,7 +159,10 @@ export async function runVideoRender(jobId: string) {
     out.style = styleLabel(input.style);
 
     const personaRaw = path.join(work, "persona-src");
-    if (!(await downloadImage(styleRow.previewUrl, personaRaw))) throw new Error("Couldn't load the presenter image. Try another presenter.");
+    // A brand's own model is a private upload; roster images are public links.
+    const ownImage = model.ownerOrgId === job.organizationId ? uploadName(styleRow.previewUrl) : null;
+    const ownFile = ownImage ? uploadFile(job.organizationId, ownImage) : null;
+    if (!(ownFile ? await copyStoredTo(ownFile, personaRaw) : await downloadImage(styleRow.previewUrl, personaRaw))) throw new Error("Couldn't load the presenter image. Try another presenter.");
     const persona = path.join(work, "persona.jpg");
     await portraitFrame(personaRaw, persona);
 
@@ -163,8 +173,8 @@ export async function runVideoRender(jobId: string) {
     if (productRef) {
       const p = path.join(work, "product-src");
       const upload = uploadName(productRef);
-      const local = upload ? uploadPath(job.organizationId, upload) : null;
-      if (local) productImage = await copyFile(local, p).then(() => p, () => null);
+      const stored = upload ? uploadFile(job.organizationId, upload) : null;
+      if (stored) productImage = (await copyStoredTo(stored, p)) ? p : null;
       else if (await downloadImage(productRef, p)) productImage = p;
     }
 
@@ -350,6 +360,8 @@ export async function runVideoRender(jobId: string) {
     out.file = rel;
     out.seconds = Math.round((await probe(dest)).seconds * 10) / 10;
     out.bytes = (await stat(dest)).size;
+    // The render is already paid for: if the bucket is down, keep serving it from disk.
+    await moveToBucket(videoFile(rel)!, "video/mp4").catch((e) => console.error("[video] upload to storage", jobId, e));
 
     await save({ status: "succeeded", stage: "done", progress: 100, finishedAt: new Date() });
     await audit(job.organizationId, null, "video.rendered", "campaign", campaign.id);

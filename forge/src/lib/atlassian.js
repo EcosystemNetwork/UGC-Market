@@ -54,6 +54,13 @@ async function taskIssueTypeId(projectKey) {
   return pick.id;
 }
 
+const postIssue = (fields) =>
+  api.asUser().requestJira(route`/rest/api/3/issue`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ fields }),
+  });
+
 /**
  * One Jira task per accepted creator on a brief. Idempotent: a hire that already has a task is skipped.
  * Returns created and existing issue keys.
@@ -84,11 +91,12 @@ export async function createHireIssues(brief, projectKey, { parentIssueKey } = {
         `UGC Market application ID: ${h.id}`,
       ]),
     };
-    const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ fields }),
-    });
+    let res = await postIssue(fields);
+    // Some projects don't have labels on the create screen; the task matters more than its labels.
+    if (res.status === 400) {
+      const { labels: _labels, ...rest } = fields;
+      res = await postIssue(rest);
+    }
     const issue = await ok(res, `Creating the Jira task for ${h.name}`);
     await kvs.set(`hire-issue-${h.id}`, { issueKey: issue.key, briefId: brief.id });
     if (parentIssueKey) await linkIssues(parentIssueKey, issue.key).catch(() => {});

@@ -29,6 +29,8 @@ export function styleLabel(s: string): string {
 }
 
 export const MODEL_ORIGINS = ["synthetic", "real_person"] as const;
+/** Models are always adults. */
+export const MODEL_AGE_RANGES = ["18-24", "25-34", "35-44", "45-54", "55+"] as const;
 export const MODEL_STATUSES = ["draft", "active", "paused", "retired"] as const;
 export const BOOKING_SOURCES = ["brand_pick", "ai_recommended", "applied"] as const;
 export type BookingSource = (typeof BOOKING_SOURCES)[number];

@@ -1,13 +1,12 @@
 // UGC Market — Phase 1 data model.
-// Local dev runs on SQLite. For production switch provider to "postgresql"
-// and point DATABASE_URL at managed Postgres; the models are portable.
+// Postgres everywhere: DATABASE_URL points at Neon (or any Postgres). Tests start their own.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

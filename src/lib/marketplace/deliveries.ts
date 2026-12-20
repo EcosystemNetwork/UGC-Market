@@ -1,9 +1,9 @@
 import "server-only";
 import crypto from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { moveToBucket, type Stored } from "@/lib/storage";
 
 /**
  * Videos creators upload for a hire. Stored per application:
@@ -26,6 +26,12 @@ export function deliveryPath(applicationId: string, name: string): string | null
   const root = deliveriesRoot();
   const p = path.resolve(root, applicationId, name);
   return p.startsWith(root + path.sep) ? p : null;
+}
+
+/** Where a delivery is stored (disk path and bucket key), or null for an invalid name. */
+export function deliveryFile(applicationId: string, name: string): Stored | null {
+  const local = deliveryPath(applicationId, name);
+  return local ? { key: `deliveries/${applicationId}/${name}`, local } : null;
 }
 
 /** "/api/deliveries/<app>/<name>" → its parts, or null if it isn't a delivery ref. */
@@ -72,7 +78,15 @@ export async function saveDelivery(applicationId: string, body: ReadableStream<U
     if (!ext) throw Object.assign(new Error("Upload an MP4, MOV or WebM video."), { status: 415 });
     if (bytes === 0) throw Object.assign(new Error("The file is empty."), { status: 400 });
     const name = `${crypto.randomUUID()}.${ext}`;
-    await rename(tmp, path.join(dir, name));
+    const file = deliveryFile(applicationId, name)!;
+    await rename(tmp, file.local);
+    try {
+      await moveToBucket(file, VIDEO_TYPES[ext]);
+    } catch (e) {
+      console.error("[deliveries] upload to storage", e);
+      await rm(file.local, { force: true });
+      throw Object.assign(new Error("Couldn't store the video. Try again in a minute."), { status: 502 });
+    }
     return { ref: `${DELIVERY_PREFIX}${applicationId}/${name}`, bytes };
   } catch (e) {
     out.destroy();
@@ -80,22 +94,4 @@ export async function saveDelivery(applicationId: string, body: ReadableStream<U
     await rm(tmp, { force: true });
     return { error: (e as Error).message, status: (e as { status?: number }).status ?? 500 };
   }
-}
-
-/** Serve a file with Range support so browsers can seek in the player. */
-export async function serveVideo(req: Request, file: string, contentType: string): Promise<Response> {
-  const size = await stat(file).then((s) => s.size).catch(() => -1);
-  if (size < 0) return Response.json({ error: "Video file is missing" }, { status: 404 });
-  const headers: Record<string, string> = { "Content-Type": contentType, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600", "Content-Disposition": "inline" };
-  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
-  if (m && (m[1] || m[2])) {
-    let start = m[1] ? Number(m[1]) : size - Number(m[2]);
-    let end = m[1] && m[2] ? Number(m[2]) : size - 1;
-    start = Math.max(0, start);
-    end = Math.min(end, size - 1);
-    if (start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
-    const stream = Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream;
-    return new Response(stream, { status: 206, headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) } });
-  }
-  return new Response(Readable.toWeb(createReadStream(file)) as ReadableStream, { headers: { ...headers, "Content-Length": String(size) } });
 }

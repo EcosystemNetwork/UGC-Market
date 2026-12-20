@@ -47,6 +47,7 @@ describe("generations library", () => {
     as(u);
     expect((await call(list.GET, { method: "GET", query: "?kind=campaign" })).body.generations).toHaveLength(1);
     expect((await call(list.GET, { method: "GET", query: "?q=Expanded" })).body.generations).toHaveLength(1);
+    expect((await call(list.GET, { method: "GET", query: "?q=eXPANDED" })).body.generations).toHaveLength(1);
     const g = await db.generation.findFirstOrThrow({ where: { userId: u.userId, kind: "campaign" } });
     const fav = await call(item.PATCH, { method: "PATCH", params: { id: g.id }, body: { favorite: true, title: "Launch v1" } });
     expect(fav.status).toBe(200);

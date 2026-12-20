@@ -101,7 +101,7 @@ export function BriefPanel({
     const total = usd((priceCents + fee) * slots);
     if (!confirm(`Publish "${f.title}"?\n\n${slots} creator${slots === 1 ? "" : "s"} × ${usd(priceCents)} + ${usd(fee)} fee = up to ${total}.\nYou only pay when you accept someone.`)) return;
     await run("publish", async () => {
-      await save();
+      if (!locked) await save(); // a closed brief can't be edited until it reopens
       await api(`/api/campaigns/${campaignId}/brief`, "POST", { action: "publish" });
     }, "Published. Creators can apply now.");
   }
@@ -129,6 +129,8 @@ export function BriefPanel({
       )}
 
       <div className="card mt-4 grid gap-4 p-5 lg:grid-cols-2">
+        {/* A disabled fieldset disables every field inside; "contents" keeps the card's grid layout. */}
+        <fieldset disabled={readOnly || locked} className="contents">
         <TextField label="Title" required value={f.title} onChange={set("title")} />
         <div className="grid grid-cols-2 gap-3">
           <TextField label="Price per creator (USD)" required value={f.price} onChange={set("price")} hint={`They get ${usd(priceCents)}; you pay ${usd(priceCents + fee)}.`} />
@@ -152,6 +154,7 @@ export function BriefPanel({
           <TextField label="Applications close" type="date" value={f.applicationDeadline} onChange={set("applicationDeadline")} />
           <TextField label="Videos due" type="date" value={f.submissionDeadline} onChange={set("submissionDeadline")} />
         </div>
+        </fieldset>
         {!readOnly && (
           <div className="flex flex-wrap gap-2 lg:col-span-2">
             {!locked && (

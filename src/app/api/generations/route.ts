@@ -26,7 +26,7 @@ export async function GET(req: Request) {
     ...(status ? { status } : {}),
     ...(sp.get("favorite") === "1" ? { favorite: true } : {}),
     ...(campaignId ? { campaignId } : {}),
-    ...(q ? { title: { contains: q } } : {}),
+    ...(q ? { title: { contains: q, mode: "insensitive" as const } } : {}),
   };
   const rows = await db.generation.findMany({
     where,

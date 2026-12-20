@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 // 24px stroke icons (outline style). Paths only, so no icon dependency.
 const ICONS: Record<string, string> = {
   overview: "M4 5h7v7H4zM13 5h7v4h-7zM13 11h7v8h-7zM4 14h7v5H4z",
+  updates: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
   campaigns: "M4 7h16M4 12h16M4 17h10",
   plus: "M12 5v14M5 12h14",
   studio: "M4 6h12v12H4zM16 10l4-2v8l-4-2",
@@ -29,6 +30,7 @@ const GROUPS: { title?: string; items: { href: string; label: string; icon: stri
     items: [
       { href: "/dashboard", label: "Overview", icon: "overview" },
       { href: "/campaigns", label: "Campaigns", icon: "campaigns" },
+      { href: "/updates", label: "Updates", icon: "updates" },
     ],
   },
   {
@@ -60,11 +62,11 @@ function isActive(path: string, href: string) {
   return path === href || path.startsWith(`${href}/`);
 }
 
-export function AppNav() {
+export function AppNav({ unread = 0 }: { unread?: number }) {
   const path = usePathname();
   const newActive = path === "/campaigns/new";
   return (
-    <nav aria-label="App" className="flex gap-1 overflow-x-auto md:flex-col md:gap-5 md:overflow-visible">
+    <nav aria-label="App" className="relative flex gap-1 overflow-x-auto md:flex-col md:gap-5 md:overflow-visible">
       <Link
         href="/campaigns/new"
         aria-current={newActive ? "page" : undefined}
@@ -88,6 +90,11 @@ export function AppNav() {
               >
                 <Icon name={n.icon} />
                 {n.label}
+                {n.href === "/updates" && unread > 0 && (
+                  <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                    {unread > 99 ? "99+" : unread}<span className="sr-only"> unread</span>
+                  </span>
+                )}
                 {active && <span aria-hidden className="ml-auto hidden h-1.5 w-1.5 rounded-full bg-accent md:block" />}
               </Link>
             );
