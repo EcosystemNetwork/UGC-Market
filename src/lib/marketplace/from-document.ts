@@ -35,7 +35,7 @@ function mock(text: string, title: string): DocumentBrief {
   const count = slots ? Math.max(1, Math.min(50, Number(slots[1]))) : 3;
   const amount = price ? Math.min(100000, Number(price[1].replace(/,/g, ""))) : 0;
   // "Budget: $900 for 3 creators" is a total; "$150 per creator/video" is already per creator.
-  const isTotal = /budget|total/i.test(text) && !/per (creator|video|influencer)/i.test(text);
+  const isTotal = /budget|total/i.test(text) && !/\$\s?[\d,]+\s*(?:usd\s*)?(?:each\b|(?:per|\/|a|for each)\s*(?:creator|video|influencer))/i.test(text);
   const perCreator = amount ? Math.round((isTotal ? amount / count : amount) * 100) / 100 : 150;
   const mentioned = PLATFORMS.filter((p) => text.toLowerCase().includes(p.toLowerCase())).slice(0, 4);
   return {

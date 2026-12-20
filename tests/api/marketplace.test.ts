@@ -286,6 +286,14 @@ describe("agent access (REST + MCP)", () => {
     expect((await v1FromDocument.POST(agentReq("/api/v1/briefs/from-document", "POST", { text: "too short" }))).status).toBe(400);
   });
 
+  it("offline extraction tells a total budget from a per-creator price", async () => {
+    const { extractBriefFromDocument } = await import("@/lib/marketplace/from-document");
+    const total = await extractBriefFromDocument("Deliverables: 1 x 30s vertical video per creator.\n\nBudget: $900 for 3 creators.");
+    expect(total).toMatchObject({ price_usd: 300, slots: 3 });
+    const each = await extractBriefFromDocument("Budget: $150 per creator, 4 creators on TikTok.");
+    expect(each).toMatchObject({ price_usd: 150, slots: 4 });
+  });
+
   it("agents can't pay for hires", async () => {
     const { fundHire } = await import("@/lib/marketplace/service");
     const r = await fundHire({ orgId: brand.orgId, userId: null, via: "api" }, "any", "http://x");

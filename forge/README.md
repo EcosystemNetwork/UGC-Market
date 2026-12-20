@@ -67,10 +67,12 @@ Tests: `npm test` (text/ADF helpers). Backend tests for `/api/v1/briefs/from-doc
 
 ### Demo script (~3 min)
 
-1. Show a Confluence "Glow Serum launch" spec page with product, audience, budget ($900, 3 creators) and platforms. Insert the **UGC brief** macro and click **Draft UGC brief**. The brief appears: $300 per creator, 3 slots, "Waiting for approval".
-2. Open UGC Market from the link, approve the brief, and show AI roster models applying automatically.
-3. Back in Confluence, refresh: applicants appear with AI labels. Click **Hire** on two of them.
-4. Open the Jira epic and its **UGC creators** panel. Click **Create hire tasks** and show the new linked tasks.
+The demo site already has the sample content: the [Glow Serum launch page](https://one-atlas-q8w2b.atlassian.net/wiki/spaces/MAR/pages/3407873/Glow+Serum+launch) and the Jira issue [MC-62](https://one-atlas-q8w2b.atlassian.net/browse/MC-62). Each one drafts its own brief.
+
+1. Show the Confluence page. Insert the **UGC brief** macro and click **Draft UGC brief**. The brief appears: $300 per creator, 3 slots, "Waiting for your approval".
+2. Open MC-62 and its **UGC creators** panel. Click **Draft UGC brief** there too, and show the comment it adds with the approval link.
+3. Follow the link, approve the brief in UGC Market, and show AI roster models applying automatically.
+4. Back on MC-62, refresh: applicants appear with AI labels. Click **Hire** on two of them, then **Create hire tasks**, and show the new linked tasks.
 5. In Rovo, ask the **UGC Campaign Agent** "How are my UGC briefs doing?", then "Find AI skincare creators for TikTok". Point out that it never pays or publishes on its own.
 
 Hires stop at "Awaiting payment" on the live server until `STRIPE_SECRET_KEY` (a test-mode key is fine) and `STRIPE_WEBHOOK_SECRET` are set, so leave video delivery and revisions out of the demo unless you add them.
