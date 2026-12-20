@@ -1,0 +1,71 @@
+# UGC Market for Jira & Confluence
+
+An Atlassian Forge app built for Codegeist 2026. Teams already write down product context in Confluence specs and Jira epics. This app turns that context into paid briefs for UGC video creators on UGC Market, then tracks the creators and their videos back in Jira and Confluence.
+
+| Module | What it does |
+|---|---|
+| **Rovo agent**: UGC Campaign Agent | Chat: "draft a UGC brief from this page", "find TikTok creators under $300", "how are my briefs doing?", "create Jira tasks for the hires". 7 actions. |
+| **Confluence macro**: UGC brief | Insert it on a spec or launch page. One click drafts a brief from the page; the macro then shows applicants (human and labelled AI), hires, videos and review buttons. |
+| **Jira issue panel**: UGC creators | The same flow on an epic or issue, plus **Create hire tasks** (one Jira task per hired creator, linked to the issue) and a comment carrying the approval link. |
+| **Settings** (Jira admin page, Confluence global settings) | UGC Market URL and API key. The key is stored as a Forge secret and the connection is tested before saving. |
+
+**Human in the loop:** the app and the agent can draft briefs, hire applicants, request revisions and recommend approval. Publishing a brief, paying into escrow and releasing money always wait for an account owner in UGC Market; the UGC Market API enforces this server-side.
+
+## How it works
+
+```
+Confluence page / Jira issue ──(asUser read, page restrictions apply)──▶ Forge function
+   ──▶ UGC Market  POST /api/v1/briefs/from-document   (Claude extracts title, product, audience,
+                                                         deliverables, platforms, price, slots)
+   ◀── brief_id + approval_url   → link saved in Forge KVS, Jira comment added
+Macro / panel / Rovo ──▶ GET /api/v1/briefs/:id, POST /api/v1/applications/:id
+Hire tasks ──▶ POST /rest/api/3/issue (one per accepted creator, idempotent via KVS)
+```
+
+Code: [src/index.js](src/index.js) (resolvers and Rovo action handlers), [src/lib/service.js](src/lib/service.js) (shared flows), [src/lib/atlassian.js](src/lib/atlassian.js) (Confluence/Jira REST calls), [src/lib/ugc.js](src/lib/ugc.js) (UGC Market client), [src/frontend/](src/frontend/) (UI Kit), [src/prompts/prompt.md](src/prompts/prompt.md) (agent prompt).
+
+## Set up and deploy
+
+UGC Market runs at https://ugc-market-app-production.up.railway.app (Railway project `ugc-market`), and [manifest.yml](manifest.yml) already points there.
+
+1. Sign up there, finish onboarding, then Settings → Agent access → create a key (`ugcm_…`).
+2. Create an Atlassian API token at https://id.atlassian.com/manage-profile/security/api-tokens. Then, with Node 24 (Forge CLI 16 rejects Node 22.23.2):
+   ```bash
+   cd forge && npm install
+   alias forge='npx -y node@24 node_modules/@forge/cli/out/bin/cli.js'
+   forge login
+   forge register "UGC Market"        # replaces app.id in manifest.yml
+   forge lint
+   forge deploy -e production
+   forge install -e production -p Jira -s <you>.atlassian.net
+   forge install -e production -p Confluence -s <you>.atlassian.net
+   ```
+3. Jira: **Apps → Manage apps → UGC Market**. Confluence: **Settings → UGC Market**. Paste the URL and key, then **Save and test**. Do this in both products.
+4. For judges: get the shareable install link from the Atlassian developer console (Distribution → Sharing).
+
+To update the server, run this from the repo root. Always pass the project: the CLI may be linked to a different one.
+
+```bash
+railway up --ci -p 736a5f89-c8a5-4f92-ba31-5d97b5d19b82 -s ugc-market-app -e production
+```
+
+Tests: `npm test` (text/ADF helpers). Backend tests for `/api/v1/briefs/from-document` live in the main repo (`tests/api/marketplace.test.ts`).
+
+## Codegeist submission checklist (deadline Dec 22, 2026, 12:00 PT)
+
+- [x] Public UGC Market URL
+- [ ] `ANTHROPIC_API_KEY` set on Railway (without it a simple offline extractor is used, not Claude)
+- [ ] `forge register` + `forge deploy -e production`, installed on a test site with sample data
+- [ ] Install link for judges (Developer Console → Distribution)
+- [ ] Demo video **under 5 minutes** on YouTube (script below)
+- [ ] Devpost: category (software teams or business teams), and the Rovo agent bonus
+
+### Demo script (~3 min)
+
+1. Show a Confluence "Glow Serum launch" spec page with product, audience, budget ($900, 3 creators) and platforms. Insert the **UGC brief** macro and click **Draft UGC brief**. The brief appears: $300 per creator, 3 slots, "Waiting for approval".
+2. Open UGC Market from the link, approve the brief, and show AI roster models applying automatically.
+3. Back in Confluence, refresh: applicants appear with AI labels. Click **Hire** on two of them.
+4. Open the Jira epic and its **UGC creators** panel. Click **Create hire tasks** and show the new linked tasks.
+5. In Rovo, ask the **UGC Campaign Agent** "How are my UGC briefs doing?", then "Find AI skincare creators for TikTok". Point out that it never pays or publishes on its own.
+
+Hires stop at "Awaiting payment" on the live server until `STRIPE_SECRET_KEY` (a test-mode key is fine) and `STRIPE_WEBHOOK_SECRET` are set, so leave video delivery and revisions out of the demo unless you add them.

@@ -1,0 +1,22 @@
+{
+  "name": "ugc-market-forge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "UGC Market for Jira & Confluence: Rovo agent, Confluence macro and Jira issue panel (Codegeist 2026)",
+  "type": "module",
+  "scripts": {
+    "lint": "forge lint",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.1",
+    "@forge/bridge": "^7.5.1",
+    "@forge/kvs": "^2.1.5",
+    "@forge/react": "^12.6.2",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@forge/cli": "^16.2.0"
+  }
+}

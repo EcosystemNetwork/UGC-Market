@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f7f6f2;
+  --surface: #ffffff;
+  --ink: #16150f;
+  --muted: #6b6a62;
+  --line: #e4e2da;
+  --accent: #e8522a;
+  --accent-ink: #ffffff;
+  --ok: #1f7a4d;
+  --warn: #a15c00;
+  --bad: #b42318;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-night: #0c0b09;
+  --color-night-2: #16140f;
+  --animate-marquee: marquee 60s linear infinite;
+  --animate-marquee-rev: marquee 70s linear infinite reverse;
+
+  @keyframes marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink shadow-sm shadow-black/[0.03] transition hover:border-ink/25 hover:bg-paper disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
+  }
+  .btn-primary {
+    @apply border-ink bg-ink text-white shadow-md shadow-black/10 hover:border-black hover:bg-black;
+  }
+  .btn-accent {
+    @apply border-accent bg-accent text-white shadow-[0_8px_24px_-10px_rgba(232,82,42,0.8)] hover:border-accent hover:bg-accent hover:brightness-105;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent shadow-none hover:border-transparent hover:bg-black/5;
+  }
+  .btn-sm {
+    @apply px-2.5 py-1 text-xs;
+  }
+  .input {
+    @apply w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none focus:ring-2 focus:ring-ink/10;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+  .hint {
+    @apply mt-1 text-xs text-muted;
+  }
+  .card {
+    @apply rounded-2xl border border-line bg-surface shadow-sm shadow-black/[0.03];
+  }
+  .chip {
+    @apply inline-flex cursor-pointer select-none items-center rounded-full border border-line bg-surface px-3 py-1.5 text-sm transition-colors hover:border-ink/40;
+  }
+  .chip[data-on="true"] {
+    @apply border-ink bg-ink text-white;
+  }
+  .eyebrow {
+    @apply text-xs font-semibold uppercase tracking-[0.12em] text-muted;
+  }
+}
+
+@layer components {
+  .display {
+    font-family: var(--font-display), ui-serif, Georgia, serif;
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
+  .eyebrow-dark {
+    @apply text-xs font-semibold uppercase tracking-[0.14em] text-white/55;
+  }
+  .btn-glow {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-accent px-6 py-3.5 text-base font-semibold text-white shadow-[0_10px_40px_-10px_rgba(232,82,42,0.8)] transition hover:-translate-y-0.5 hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
+  }
+  .btn-glass {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 px-6 py-3.5 text-base font-medium text-white backdrop-blur transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white;
+  }
+  .grain {
+    background-image: radial-gradient(1200px 600px at 75% -10%, rgba(232, 82, 42, 0.28), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(120, 90, 255, 0.16), transparent 60%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .animate-marquee-rev {
+    animation: none;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white;
+  }
+}

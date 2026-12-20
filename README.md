@@ -1,0 +1,85 @@
+# UGC Market
+
+AI campaign generator for user-generated content. A brand describes a product, audience, budget and creative direction; UGC Market produces a complete, structured, creator-ready campaign package that can be edited, versioned, reused and exported.
+
+This repository implements **Phase 1 (AI Campaign Generator)** from the PRD, plus a first version of the **creator marketplace** (paid briefs, applications, escrow, a public directory and AI-agent access).
+
+## What works
+
+- **Accounts and tenancy:** email/password sign-up, signed session cookie, one organization per account with owner/admin/editor/viewer roles. Every query is scoped to the organization.
+- **Brand onboarding:** required business profile (name, website, category, description, audience, platforms, location, budget) plus optional guidelines and references. New campaigns are prefilled from it.
+- **Six-step campaign wizard:** objective, product, audience, configuration, creative direction, generate. It autosaves as you type and can be resumed.
+- **Generation engine** ([src/lib/ai/pipeline.ts](src/lib/ai/pipeline.ts)): asynchronous job with visible progress, nine stages as in the PRD. The stages are brief analysis, audience, strategy, concepts, scripts, shot list, deliverables, compliance/quality check, then compile (brief, recruitment kit, admin pack). Each stage returns JSON validated against a zod schema ([src/lib/campaign-schema.ts](src/lib/campaign-schema.ts)) and is saved as soon as it finishes, so a failure never loses earlier work.
+- **Campaign workspace:** nine sections (strategy, creator brief, 5 concepts, 3 scripts with alternative hooks, shot list, deliverables and usage rights, recruitment kit, administration, quality scores). Each section offers:
+  - edit by hand
+  - regenerate, alternative, expand, simplify, change tone, translate
+  - copy as Markdown
+  - version history with restore
+  - save as template
+  - approve. Approved sections are locked against replacement and kept when the whole campaign is regenerated.
+- **Finished videos** ([src/lib/video/](src/lib/video/)): on a campaign page, pick a script, a roster presenter and a style, then click *Render video*. Claude first adapts the script for an openly-AI presenter: no personal-use or results claims, placeholders removed, at most 20 words per shot, and the changes listed for the brand. Each shot becomes a 4/6/8 s image-to-video clip with native speech (Pollo API, Veo 3.1 Fast by default). ffmpeg then crops to 1080×1920, burns in captions, the headline, the real product image and an always-on "AI-generated" label, adds an end card and joins it all into one MP4. The video streams in the app (Range requests work) and can be downloaded. Quotas: 1 / 5 / 20 / 80 videos a month. Without `POLLO_API_KEY`, an offline preview (still image with captions, no speech) runs the whole flow for free.
+- **Export:** PDF (print-optimised page → Save as PDF), Markdown, JSON.
+- **Templates:** save a whole campaign or a single section. "Use template" and "Duplicate" create a new campaign; the source stays unchanged.
+- **Plans and limits:** Free / Starter / Growth / Agency quotas for full generations and AI section actions, plus one-off campaign credits. Failed generations don't count, and a credit spent on one is refunded.
+- **Dashboard:** active/total campaigns, generations left, upcoming deadlines, recent campaigns, activity from the audit log.
+- **Trust rules:** built into every prompt. No fabricated testimonials or unsupported claims, sponsorship and gifting disclosure required, and footage is licensed, not transferred.
+
+Engineering spec, gap list and Supabase target schema: [docs/SPEC.md](docs/SPEC.md), [supabase/migrations/](supabase/migrations/).
+
+## Run it
+
+```bash
+npm install
+cp .env.example .env        # then set SESSION_SECRET (openssl rand -hex 32)
+npx prisma db push          # creates prisma/dev.db (SQLite)
+npm run dev                 # http://localhost:3000
+```
+
+### AI provider
+
+- **No credentials:** an offline template generator fills every section, so the whole product works without an API key. Its output is formulaic, and *Change tone* / *Translate* need a real model.
+- **Claude:** set `ANTHROPIC_API_KEY` in `.env`. Or run `ant auth login` and set `AI_PROVIDER=anthropic`. The app uses `claude-opus-5-5` (override with `ANTHROPIC_MODEL`) with structured outputs, and server-side refusal fallbacks are enabled. The provider sits behind an interface in [src/lib/ai/provider.ts](src/lib/ai/provider.ts), so swapping models or vendors doesn't touch the pipeline.
+
+## Creator marketplace
+
+A campaign can be posted as a **paid brief**: price per creator, number of creators, who may apply (human creators, AI roster models, or both) and deadlines. Code lives in [src/lib/marketplace/](src/lib/marketplace/).
+
+- **Applications.** Human creators sign up at `/signup?as=creator`, get a public profile (`/creators/<handle>`) and apply from `/briefs`. When a brief opens, the best-fit roster models (shortlisted ones first) apply automatically. AI applicants are always labelled.
+- **Escrow.** Accepting an applicant creates a hire. An owner or admin pays the creator's price **plus an 18% service fee** (`MARKETPLACE_FEE_BPS`) into escrow; the creator gets the full price. Creators deliver a video link (AI hires render through the video pipeline without using the plan's quota). The brand approves, which releases the payment, or asks for a revision (2 per hire), or opens a dispute. Hires can be cancelled and refunded before delivery. Every money movement is a `LedgerEntry`.
+- **Stripe.** Connect with separate charges and transfers: Checkout charges the brand; on approval a transfer goes to the creator's Express account (`/api/creator/payouts` runs onboarding). Webhook: `/api/stripe/webhook` (`checkout.session.completed`, `account.updated`). Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `APP_URL`. **Without a key, payments are simulated outside production** and refused in production.
+- **Directory.** `/creators` lists human creators and the AI roster with filters (type, platform, max price, location, verified). "Verified" means Stripe verified the creator's payout identity.
+- **Deliveries.** Creators upload the video file (MP4, MOV or WebM, up to 500 MB, `MAX_DELIVERY_MB`) or share a link. Uploads stream to `DELIVERY_STORAGE_DIR` (default `storage/deliveries/`), are checked by their bytes, and are served with Range support only to the hiring brand, the creator and platform admins.
+- **Review window.** A delivered video the brand doesn't review within 4 days (`MARKETPLACE_REVIEW_DAYS`) is approved and paid automatically; both sides see the deadline. The sweep runs when brief or creator pages load, and from `/api/cron/marketplace` (call it hourly with `Authorization: Bearer $CRON_SECRET`). Disputed hires are never auto-approved.
+- **Disputes.** Either side can open one; the money stays in escrow. Platform admins resolve them at `/admin/disputes` by paying the creator or refunding the brand, with a note sent to both. Make someone an admin with `npx tsx prisma/make-admin.ts <email>`.
+- **Notifications.** Each step (new applicant, hired, paid into escrow, video delivered, revision, approved or paid, cancelled, dispute opened or resolved) is stored as a `Notification` and emailed after the response through Resend when `RESEND_API_KEY` and `EMAIL_FROM` are set. Without a key they're logged in dev. Creators see theirs under Updates on `/creator`.
+- **AI agents.** Owners and admins create keys under Settings → Agent access. Agents use REST (`/api/v1/creators`, `/api/v1/briefs`, `/api/v1/applications/:id`) or MCP (`/api/mcp`, stateless Streamable HTTP). They can search, draft briefs, accept, request revisions and recommend a release; **publishing, paying, cancelling and releasing always wait for a person in the app.** Setup guide: `/for-agents`.
+
+## Atlassian app (Jira, Confluence, Rovo)
+
+[forge/](forge/) holds an Atlassian Forge app built for Codegeist 2026. It has a Rovo agent, a Confluence macro and a Jira issue panel that turn a Confluence page or Jira issue into a paid brief, follow its applicants and videos, and create Jira tasks for hires. It uses the agent API plus `POST /api/v1/briefs/from-document`, which drafts a brief from a document's text (also available as the MCP tool `draft_brief_from_document`). Setup: [forge/README.md](forge/README.md).
+
+## Before production
+
+| Gap | Where |
+|---|---|
+| Postgres instead of SQLite | `prisma/schema.prisma`: set `provider = "postgresql"` and re-add `@default` values on the `Json` columns |
+| Payments (Stripe) | `/api/billing` switches plans without charging and refuses in production. Marketplace escrow follows Stripe's documented REST API but hasn't been run with a real key yet; do a test-mode hire end to end (Checkout → webhook → transfer) before launch |
+| Marketplace operations | Delivered videos live on local disk like rendered ones; move them to S3-compatible storage. Set `CRON_SECRET` and schedule `/api/cron/marketplace`. Verify a sending domain for `EMAIL_FROM` in Resend. Brands have no in-app notification list yet (they get email) |
+| Background worker | Jobs run in-process via `after()`. Needs a long-lived Node server. On serverless, move `runGeneration` to a queue/worker. Jobs stuck over 15 min are marked failed. |
+| Rate limiting | In-memory, single instance ([src/lib/rate-limit.ts](src/lib/rate-limit.ts)); use Redis when scaling out |
+| File uploads | Logos, product images and references are URL fields; S3-compatible storage not yet wired |
+| Team invites, email verification, password reset | Not built |
+| PDF | Browser print-to-PDF, not server-rendered |
+| Video storage | MP4s go to local disk (`VIDEO_STORAGE_DIR`); move them to S3-compatible storage. Renders run in-process for several minutes, so they need the background worker above even more |
+| Live video provider | The Pollo path follows [Pollo's documented API](https://docs.pollo.ai) but hasn't been run with a real key yet; run one render and check cost and lip-sync before launch. Pollo downloads first frames from this app (`/api/render-frames/…`), so finals need a public https `PUBLIC_MEDIA_URL` or `APP_URL`; on localhost, use a tunnel |
+
+## Layout
+
+```
+src/lib/campaign-schema.ts   wizard input, section schemas, statuses
+src/lib/ai/                  provider abstraction, prompts, pipeline, offline generator
+src/lib/sections.ts          versioned section storage
+src/app/api/                 route handlers (auth, campaigns, sections, jobs, templates, billing, export)
+src/app/(app)/               signed-in app: dashboard, campaigns, wizard, workspace, templates, billing, settings
+src/components/              wizard, workspace, structured viewer/editor
+```

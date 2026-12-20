@@ -1,0 +1,236 @@
+# UGC Market for Jira & Confluence (Codegeist 2026)
+# remotes[0].baseUrl must match the URL saved on the settings page. Moving the server? Change both and redeploy.
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs22.x
+  licensing:
+    enabled: false
+
+modules:
+  rovo:agent:
+    - key: ugc-campaign-agent
+      name: UGC Campaign Agent
+      description: Turns Confluence specs and Jira epics into paid UGC creator briefs, finds creators and tracks hires as Jira work.
+      prompt: resource:agent-prompt;prompt.md
+      conversationStarters:
+        - Draft a UGC brief from this page
+        - Find TikTok creators for this product under $300
+        - How are my UGC briefs doing?
+        - Create Jira tasks for the hires on my latest brief
+      actions:
+        - draft-brief-from-page
+        - draft-brief-from-issue
+        - search-creators
+        - list-briefs
+        - get-brief
+        - create-hire-issues
+        - request-revision
+
+  action:
+    - key: draft-brief-from-page
+      name: Draft UGC brief from Confluence page
+      function: actionDraftFromPage
+      actionVerb: CREATE
+      description: Reads a Confluence page (the current one by default) and drafts a paid UGC brief from it for the owner to approve in UGC Market.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: false
+          description: Confluence page ID. Leave empty to use the page the user is viewing.
+        priceUsd:
+          title: Price per creator (USD)
+          type: number
+          required: false
+          description: Fee paid to each creator. Leave empty to take it from the page or default to 150.
+        slots:
+          title: Number of creators
+          type: integer
+          required: false
+          description: How many creators to hire.
+        openTo:
+          title: Open to
+          type: string
+          required: false
+          description: Who may apply - all, human or ai.
+    - key: draft-brief-from-issue
+      name: Draft UGC brief from Jira issue
+      function: actionDraftFromIssue
+      actionVerb: CREATE
+      description: Reads a Jira issue or epic (the current one by default), drafts a paid UGC brief from it and links the brief to the issue.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Jira issue key such as MKT-12. Leave empty to use the issue the user is viewing.
+        priceUsd:
+          title: Price per creator (USD)
+          type: number
+          required: false
+          description: Fee paid to each creator.
+        slots:
+          title: Number of creators
+          type: integer
+          required: false
+          description: How many creators to hire.
+    - key: search-creators
+      name: Search UGC creators
+      function: actionSearchCreators
+      actionVerb: GET
+      description: Searches human UGC creators and openly-AI roster models by text, niche, platform, type and maximum rate.
+      inputs:
+        q:
+          title: Search text
+          type: string
+          required: false
+          description: Free text such as skincare, fitness or unboxing.
+        platform:
+          title: Platform
+          type: string
+          required: false
+          description: TikTok, Instagram Reels, YouTube Shorts, YouTube, Facebook, Pinterest, X or LinkedIn.
+        type:
+          title: Creator type
+          type: string
+          required: false
+          description: all, human or ai.
+        maxRate:
+          title: Max rate (USD)
+          type: number
+          required: false
+          description: Maximum price per video for human creators.
+    - key: list-briefs
+      name: List UGC briefs
+      function: actionListBriefs
+      actionVerb: GET
+      description: Lists this site's UGC Market briefs with status, price, slots and applicant counts.
+    - key: get-brief
+      name: Get UGC brief status
+      function: actionGetBrief
+      actionVerb: GET
+      description: Shows one brief's applicants, hires, submitted videos and payment status. Uses the brief linked to the current Jira issue if none is given.
+      inputs:
+        briefId:
+          title: Brief ID
+          type: string
+          required: false
+          description: UGC Market brief ID. Leave empty to use the brief linked to the current issue.
+    - key: create-hire-issues
+      name: Create Jira tasks for UGC hires
+      function: actionCreateHireIssues
+      actionVerb: CREATE
+      description: Creates one Jira task per accepted creator on a brief so the team can track delivery and review.
+      inputs:
+        briefId:
+          title: Brief ID
+          type: string
+          required: false
+          description: UGC Market brief ID. Leave empty to use the brief linked to the current issue.
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project for the tasks. Defaults to the current issue's project.
+    - key: request-revision
+      name: Request a video revision
+      function: actionRequestRevision
+      actionVerb: UPDATE
+      description: Sends a creator's submitted video back with feedback. Each hire allows two revisions.
+      inputs:
+        applicationId:
+          title: Application ID
+          type: string
+          required: true
+          description: The hire's application ID from get-brief.
+        feedback:
+          title: Feedback
+          type: string
+          required: true
+          description: What the creator should change.
+
+  macro:
+    - key: ugc-brief-macro
+      title: UGC brief
+      description: Draft a paid UGC creator brief from this page and follow applicants, hires and videos.
+      resource: macro-ui
+      render: native
+      resolver:
+        function: resolver
+
+  jira:issuePanel:
+    - key: ugc-issue-panel
+      title: UGC creators
+      icon: resource:static-assets;icon.svg
+      resource: panel-ui
+      render: native
+      resolver:
+        function: resolver
+
+  jira:adminPage:
+    - key: ugc-jira-settings
+      title: UGC Market
+      resource: settings-ui
+      render: native
+      resolver:
+        function: resolver
+      useAsConfig: true
+
+  confluence:globalSettings:
+    - key: ugc-confluence-settings
+      title: UGC Market
+      resource: settings-ui
+      render: native
+      resolver:
+        function: resolver
+      useAsConfig: true
+
+  function:
+    - key: resolver
+      handler: index.resolver
+    - key: actionDraftFromPage
+      handler: index.draftFromPage
+      timeoutSeconds: 120
+    - key: actionDraftFromIssue
+      handler: index.draftFromIssue
+      timeoutSeconds: 120
+    - key: actionSearchCreators
+      handler: index.searchCreators
+    - key: actionListBriefs
+      handler: index.listBriefs
+    - key: actionGetBrief
+      handler: index.getBrief
+    - key: actionCreateHireIssues
+      handler: index.createHireIssues
+    - key: actionRequestRevision
+      handler: index.requestRevision
+
+resources:
+  - key: macro-ui
+    path: src/frontend/macro.jsx
+  - key: panel-ui
+    path: src/frontend/issue-panel.jsx
+  - key: settings-ui
+    path: src/frontend/settings.jsx
+  - key: agent-prompt
+    path: src/prompts
+  - key: static-assets
+    path: static
+
+remotes:
+  - key: ugc-market
+    baseUrl: https://ugc-market-app-production.up.railway.app
+    operations:
+      - fetch
+
+permissions:
+  scopes:
+    - storage:app
+    - read:page:confluence
+    - read:jira-work
+    - write:jira-work
+  external:
+    fetch:
+      backend:
+        - remote: ugc-market

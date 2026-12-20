@@ -1,0 +1,10 @@
+node_modules
+.next
+.git
+.env*
+!.env.example
+prisma/*.db*
+storage
+forge
+tests
+.stitch

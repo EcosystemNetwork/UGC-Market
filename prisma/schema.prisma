@@ -1,0 +1,452 @@
+// UGC Market — Phase 1 data model.
+// Local dev runs on SQLite. For production switch provider to "postgresql"
+// and point DATABASE_URL at managed Postgres; the models are portable.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String               @id @default(cuid())
+  email        String               @unique
+  name         String
+  passwordHash String
+  avatar       String?
+  role         String               @default("brand") // brand | creator | admin
+  createdAt    DateTime             @default(now())
+  memberships  OrganizationMember[]
+  creatorProfile CreatorProfile?
+  notifications  Notification[]
+  auditLogs    AuditLog[]
+  generations  Generation[]
+}
+
+model Organization {
+  id              String               @id @default(cuid())
+  name            String
+  website         String?
+  industry        String?
+  logo            String?
+  brandColors     String?
+  brandGuidelines String?
+  ownerId         String
+  createdAt       DateTime             @default(now())
+  members         OrganizationMember[]
+  brandProfile    BrandProfile?
+  campaigns       Campaign[]
+  templates       CampaignTemplate[]
+  subscription    Subscription?
+  aiJobs          AIJob[]
+  auditLogs       AuditLog[]
+  generations     Generation[]
+  briefs          Brief[]
+  apiKeys         ApiKey[]
+  ledger          LedgerEntry[]
+}
+
+model OrganizationMember {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  permissions    String       @default("owner") // owner | admin | editor | viewer
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+}
+
+model BrandProfile {
+  id             String       @id @default(cuid())
+  organizationId String       @unique
+  description    String
+  audience       String
+  products       String?
+  socialLinks    String?
+  platforms      Json         
+  location       String?
+  typicalBudget  String?
+  competitors    String?
+  materials      String?
+  completedAt    DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model Campaign {
+  id             String            @id @default(cuid())
+  organizationId String
+  name           String
+  status         String            @default("draft")
+  input          Json               // wizard answers (objective, product, audience, config, creative)
+  wizardStep     Int               @default(1)
+  budget         Float?
+  creatorCount   Int?
+  applicationDeadline DateTime?
+  submissionDeadline  DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sections       CampaignSection[]
+  aiJobs         AIJob[]
+  models         CampaignModel[]
+  generations    Generation[]
+  brief          Brief?
+
+  @@index([organizationId, updatedAt])
+}
+
+// One row per version of a generated section (strategy, brief, concepts, ...).
+// The highest version for a key is current; older rows are the history.
+model CampaignSection {
+  id          String   @id @default(cuid())
+  campaignId  String
+  key         String
+  version     Int
+  content     Json
+  source      String   // ai | manual | regenerate | alternative | expand | simplify | tone | translate | restore | template
+  approved    Boolean  @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  campaign    Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, key, version])
+  @@index([campaignId, key])
+}
+
+model CampaignTemplate {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  kind           String       @default("campaign") // campaign | section
+  templateData   Json
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model AIJob {
+  id             String       @id @default(cuid())
+  organizationId String
+  campaignId     String
+  jobType        String       // generate | section
+  inputData      Json         
+  outputData     Json         
+  status         String       @default("queued") // queued | running | succeeded | failed
+  stage          String?
+  progress       Int          @default(0)
+  provider       String?
+  errorMessage   String?
+  createdAt      DateTime     @default(now())
+  finishedAt     DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign       Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  generation     Generation?
+
+  @@index([organizationId, createdAt])
+  @@index([campaignId, createdAt])
+}
+
+model Subscription {
+  id                     String       @id @default(cuid())
+  organizationId         String       @unique
+  plan                   String       @default("free") // free | starter | growth | agency
+  credits                Int          @default(0) // purchased one-off campaign credits
+  videoCredits           Int          @default(0) // purchased finished-video credits, used after the plan's monthly videos
+  providerSubscriptionId String?
+  status                 String       @default("active")
+  organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// ------------------------------------------------------------------
+// UGC models: one persona, rendered in every visual style.
+// Core roster = 100 platform-curated models (isCore, ownerOrgId null).
+// Later, orgs can upload their own (isCore false, ownerOrgId set).
+// ------------------------------------------------------------------
+
+model UgcModel {
+  id                String          @id @default(cuid())
+  slug              String          @unique
+  name              String
+  isCore            Boolean         @default(false)
+  coreRank          Int?            @unique // 1..100 for the core roster
+  ownerOrgId        String?         // null = platform-owned; set = uploaded by an org
+  origin            String          @default("synthetic") // synthetic | real_person (likeness of a consenting human)
+  consentRef        String?         // signed likeness/usage consent; required when origin = real_person
+  status            String          @default("draft") // draft | active | paused | retired
+  bio               String
+  ageRange          String          // e.g. "25-34"
+  look              String          // short appearance description used for generation
+  voice             String?         // voice description or voice id
+  languages         Json            // string[]
+  niches            Json            // string[] e.g. ["beauty", "fitness"]
+  platforms         Json            // string[] from PLATFORMS
+  tone              Json            // string[] from CREATIVE_STYLES
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  styles            UgcModelStyle[]
+  campaignBookings  CampaignModel[]
+  applications      Application[]
+
+  @@index([isCore, status])
+  @@index([ownerOrgId])
+}
+
+// One row per visual style of a model. Every core model has every style in MODEL_STYLES.
+model UgcModelStyle {
+  id          String   @id @default(cuid())
+  modelId     String
+  style       String   // realistic | cartoon | anime | 3d_animated | illustrated | claymation | pixel_art
+  status      String   @default("pending") // pending | generating | ready | failed
+  previewUrl  String?
+  assets      Json     // reference sheet, turnarounds, voice sample etc.: { kind, url }[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  model       UgcModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+
+  @@unique([modelId, style])
+}
+
+// A model attached to a campaign, however it got there.
+model CampaignModel {
+  id          String   @id @default(cuid())
+  campaignId  String
+  modelId     String
+  style       String   // which style this campaign uses
+  source      String   // brand_pick | ai_recommended | applied
+  status      String   @default("proposed") // proposed | booked | declined | removed
+  reason      String?  // why it was recommended / application note
+  createdAt   DateTime @default(now())
+  campaign    Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  model       UgcModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, modelId, style])
+  @@index([modelId])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  actorId        String?
+  organizationId String
+  action         String
+  resourceType   String
+  resourceId     String?
+  createdAt      DateTime     @default(now())
+  actor          User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
+
+// ------------------------------------------------------------------
+// Creator marketplace: paid briefs, applications, escrow, agent access.
+// Money is stored in integer US cents. The brand pays price + fee; the creator gets the full price.
+// ------------------------------------------------------------------
+
+// A human creator's public profile. Creators sign up with role "creator" and have no organization.
+model CreatorProfile {
+  id             String        @id @default(cuid())
+  userId         String        @unique
+  handle         String        @unique // public URL: /creators/<handle>
+  displayName    String
+  headline       String        @default("")
+  bio            String        @default("")
+  location       String        @default("")
+  country        String        @default("")
+  remote         Boolean       @default(true)
+  niches         Json          // string[]
+  platforms      Json          // string[] from PLATFORMS
+  languages      Json          // string[]
+  portfolio      Json          // string[] of URLs
+  avatarUrl      String?
+  rateCents      Int           @default(0) // asking price per video
+  acceptingWork  Boolean       @default(true)
+  verifiedAt     DateTime?     // set when Stripe has verified the payout identity
+  stripeAccountId String?
+  payoutsEnabled Boolean       @default(false)
+  ratingSum      Int           @default(0)
+  ratingCount    Int           @default(0)
+  lastActiveAt   DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applications   Application[]
+
+  @@index([acceptingWork, lastActiveAt])
+}
+
+// The paid, public listing of a campaign. One per campaign.
+model Brief {
+  id                  String        @id @default(cuid())
+  campaignId          String        @unique
+  organizationId      String
+  title               String
+  summary             String
+  deliverables        Json          // string[]
+  platforms           Json          // string[]
+  niches              Json          // string[] used for matching and directory filters
+  priceCents          Int           // paid to each creator
+  slots               Int           // creators to hire
+  feeBps              Int           // platform fee charged to the brand on top of the price, in basis points
+  openTo              String        @default("all") // all | human | ai
+  status              String        @default("draft") // draft | pending_approval | open | closed | cancelled
+  createdVia          String        @default("app") // app | api
+  applicationDeadline DateTime?
+  submissionDeadline  DateTime?
+  publishedAt         DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  campaign            Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  organization        Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applications        Application[]
+
+  @@index([status, publishedAt])
+  @@index([organizationId])
+}
+
+// An applicant (human creator or AI roster model) and, once accepted, the hire it becomes.
+model Application {
+  id                    String         @id @default(cuid())
+  briefId               String
+  kind                  String         // human | ai
+  creatorId             String?
+  modelId               String?
+  style                 String?        // AI applicants: the style offered
+  pitch                 String         @default("")
+  status                String         @default("applied") // applied | accepted | rejected | withdrawn
+  hireStatus            String?        // awaiting_funding | funded | submitted | revision_requested | approved | released | refunded | disputed
+  amountCents           Int            // the creator's price, fixed when applying
+  feeCents              Int            // the brand's fee on top
+  checkoutRef           String?        // Stripe Checkout session id
+  chargeRef             String?        // Stripe charge id, the source of the transfer
+  transferRef           String?        // Stripe transfer id on release
+  videoJobId            String?        // AI hires: the render that delivers the video
+  revisions             Int            @default(0)
+  releaseRequestedByAgent Boolean      @default(false)
+  disputeReason         String?
+  disputeResolution     String?        // released | refunded, set by a platform admin
+  disputeNote           String?
+  disputeResolvedAt     DateTime?
+  rating                Int?
+  acceptedAt            DateTime?
+  fundedAt              DateTime?
+  approvedAt            DateTime?
+  releasedAt            DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+  brief                 Brief          @relation(fields: [briefId], references: [id], onDelete: Cascade)
+  creator               CreatorProfile? @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  model                 UgcModel?      @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  submissions           Submission[]
+  ledger                LedgerEntry[]
+
+  @@unique([briefId, creatorId])
+  @@unique([briefId, modelId, style])
+  @@index([creatorId])
+}
+
+// Every delivered version of a hire's video, with the brand's decision on it.
+model Submission {
+  id            String      @id @default(cuid())
+  applicationId String
+  videoUrl      String
+  note          String      @default("")
+  decision      String?     // approved | revision
+  feedback      String?
+  decidedAt     DateTime?
+  createdAt     DateTime    @default(now())
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+// Money movements for a hire. "simulated" rows come from dev mode without Stripe.
+model LedgerEntry {
+  id             String       @id @default(cuid())
+  organizationId String
+  applicationId  String
+  kind           String       // charge | transfer | refund | platform_revenue
+  amountCents    Int
+  ref            String?
+  simulated      Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  application    Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([applicationId])
+}
+
+// Keys for AI agents (REST /api/v1 and MCP /api/mcp). Only a SHA-256 hash is stored.
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  createdById    String
+  name           String
+  prefix         String       // first characters, shown in the UI
+  hash           String       @unique
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+// ------------------------------------------------------------------
+// Generations library: one row per thing a user generated (a full
+// campaign run, a section rewrite, a video render). Rows keep the final
+// output, so the library outlives job pruning and campaign deletion.
+// ------------------------------------------------------------------
+
+model Generation {
+  id             String        @id @default(cuid())
+  userId         String        // who asked for it
+  organizationId String
+  campaignId     String?       // null once the campaign is deleted
+  jobId          String?       @unique // the AIJob that produced it
+  kind           String        // campaign | section | video
+  title          String
+  status         String        @default("queued") // queued | running | succeeded | failed
+  input          Json          // what was asked for
+  output         Json          // final result: sections, section content, video metadata
+  fileUrl        String?       // playable/downloadable media, e.g. /api/videos/<jobId>
+  mimeType       String?
+  bytes          Int?
+  seconds        Float?
+  provider       String?
+  costCents      Int?
+  errorMessage   String?
+  favorite       Boolean       @default(false)
+  deletedAt      DateTime?     // soft delete: hidden from the library
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  finishedAt     DateTime?
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign       Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  job            AIJob?        @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([userId, organizationId, createdAt])
+  @@index([organizationId, kind, createdAt])
+  @@index([campaignId])
+}
+
+// Marketplace events for a user (brand member or creator). Emailed when an email provider is configured.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  kind      String    // e.g. application.new, hire.funded, submission.new, hire.revision, hire.released
+  subject   String
+  body      String
+  link      String?   // app path, e.g. /campaigns/<id>#brief
+  emailedAt DateTime?
+  emailError String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
