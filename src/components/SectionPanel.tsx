@@ -21,11 +21,29 @@ const SOURCE_LABEL: Record<string, string> = {
   simplify: "Simplified",
   tone: "Tone changed",
   translate: "Translated",
+  rebuild: "Rebuilt from script",
   restore: "Restored",
   template: "From template",
 };
 
-export function SectionPanel({ campaignId, sectionKey, section, readOnly }: { campaignId: string; sectionKey: SectionKey; section?: Section; readOnly: boolean }) {
+/** The script being produced, and the sections written for a different one. */
+export type ScriptSelection = { index: number; title: string; stale: { key: SectionKey; approved: boolean }[] };
+
+const titles = (keys: SectionKey[]) => keys.map((k) => SECTION_META[k].title.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1");
+
+export function SectionPanel({
+  campaignId,
+  sectionKey,
+  section,
+  script,
+  readOnly,
+}: {
+  campaignId: string;
+  sectionKey: SectionKey;
+  section?: Section;
+  script: ScriptSelection | null;
+  readOnly: boolean;
+}) {
   const router = useRouter();
   const meta = SECTION_META[sectionKey];
   const [editing, setEditing] = useState(false);
@@ -59,6 +77,20 @@ export function SectionPanel({ campaignId, sectionKey, section, readOnly }: { ca
       return "New version saved. The previous one is in History.";
     });
 
+  const selectScript = (itemIndex: number) =>
+    run("selecting script", async () => {
+      await api(`/api/campaigns/${campaignId}/selections/scripts`, "PUT", { itemIndex, version: section?.version });
+    });
+
+  const rebuild = (keys: SectionKey[]) =>
+    run("rebuilding from the selected script", async () => {
+      const { jobId } = await api<{ jobId: string }>(`/api/campaigns/${campaignId}/rebuild`, "POST", { keys });
+      const j = await waitForJob(jobId, () => {});
+      if (j.status === "failed") throw new Error(j.error ?? "The rebuild failed.");
+      setHistory(null);
+      return `Rebuilt the ${titles(keys)}. Previous versions are in History.`;
+    });
+
   async function saveEdit() {
     await run("save", async () => {
       await api(base, "PUT", { content: draft });
@@ -84,6 +116,10 @@ export function SectionPanel({ campaignId, sectionKey, section, readOnly }: { ca
   }
 
   const disabled = readOnly || busy !== null;
+  // On Scripts, offer every out-of-date section; on an out-of-date section, just that one.
+  const stale = (script?.stale ?? []).filter((s) => sectionKey === "scripts" || s.key === sectionKey);
+  const rebuildable = stale.filter((s) => !s.approved).map((s) => s.key);
+  const locked = stale.filter((s) => s.approved).map((s) => s.key);
 
   return (
     <section aria-labelledby={`h-${sectionKey}`} className="card">
@@ -164,6 +200,18 @@ export function SectionPanel({ campaignId, sectionKey, section, readOnly }: { ca
         </p>
       )}
 
+      {script && stale.length > 0 && !editing && (
+        <div className="no-print mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/5 px-4 py-3 text-sm">
+          <p>
+            The {titles(stale.map((s) => s.key))} {stale.length > 1 ? "weren't" : "wasn't"} written for the current version of “{script.title}”.
+            {locked.length > 0 && <span className="text-muted"> Unapprove the {titles(locked)} to rebuild.</span>}
+          </p>
+          {rebuildable.length > 0 && (
+            <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => rebuild(rebuildable)}>Rebuild from this script</button>
+          )}
+        </div>
+      )}
+
       {history && (
         <div className="mx-6 mt-4 rounded-md border border-line">
           <p className="border-b border-line px-4 py-2 text-sm font-medium">Version history</p>
@@ -205,7 +253,22 @@ export function SectionPanel({ campaignId, sectionKey, section, readOnly }: { ca
             </div>
           </div>
         ) : (
-          <ContentView value={section.content} />
+          <ContentView
+            value={section.content}
+            itemAction={
+              sectionKey === "scripts" && script
+                ? {
+                    field: "scripts",
+                    render: (i) =>
+                      i === script.index ? (
+                        <span className="text-sm font-medium text-ok">✓ Selected</span>
+                      ) : (
+                        <button type="button" className="btn btn-sm no-print" disabled={disabled} aria-label={`Select script ${i + 1}`} onClick={() => selectScript(i)}>Select</button>
+                      ),
+                  }
+                : undefined
+            }
+          />
         )}
       </div>
     </section>

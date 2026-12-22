@@ -1,7 +1,15 @@
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
-import { emptyInput, normalizeInput, type CampaignInput } from "./campaign-schema";
-import { currentSections } from "./sections";
+import { emptyInput, isSectionKey, normalizeInput, type CampaignInput, type SectionKey } from "./campaign-schema";
+import { currentSections, type GeneratedFrom } from "./sections";
+import { SECTION_SCHEMA_VERSION, upgradeContent } from "./section-versions";
+
+/** A campaign frozen for copying or a template. Templates saved before `meta` existed don't have it. */
+export type CampaignSnapshot = {
+  input?: unknown;
+  sections?: Record<string, unknown>;
+  meta?: { schemaVersion: number; generatedFrom: Partial<Record<SectionKey, GeneratedFrom>>; script: { itemIndex: number; itemTitle: string } | null };
+};
 
 /** Tenant-scoped lookup: a campaign is only visible to its own organization. */
 export function findCampaign(organizationId: string, id: string) {
@@ -47,34 +55,50 @@ export async function initialInput(organizationId: string): Promise<CampaignInpu
 export async function cloneIntoNewCampaign(
   organizationId: string,
   userId: string,
-  source: { input: unknown; sections: Record<string, unknown> },
+  source: CampaignSnapshot,
   nameSuffix: string,
 ) {
   const input = normalizeInput(source.input);
   input.config.name = `${input.config.name || "Campaign"} ${nameSuffix}`.trim();
-  const hasSections = Object.keys(source.sections).length > 0;
+  const sections = Object.entries(source.sections ?? {}).filter((e): e is [SectionKey, unknown] => isSectionKey(e[0]));
+  const { meta } = source;
   return db.campaign.create({
     data: {
       organizationId,
       input: input as unknown as Prisma.InputJsonValue,
-      status: hasSections ? "generated" : "draft",
+      status: sections.length ? "generated" : "draft",
       wizardStep: 1,
       ...derivedColumns(input),
       sections: {
-        create: Object.entries(source.sections).map(([key, content]) => ({
+        create: sections.map(([key, content]) => ({
           key,
           version: 1,
-          content: content as Prisma.InputJsonValue,
+          content: upgradeContent(key, content, meta?.schemaVersion ?? 1) as Prisma.InputJsonValue,
+          schemaVersion: SECTION_SCHEMA_VERSION,
+          generatedFrom: meta?.generatedFrom[key],
           source: "template",
           createdById: userId,
         })),
       },
+      selections: meta?.script ? { create: { ...meta.script, sectionKey: "scripts", sectionVersion: 1, selectedById: userId } } : undefined,
     },
   });
 }
 
-export async function snapshot(campaignId: string) {
+export async function snapshot(campaignId: string): Promise<CampaignSnapshot> {
   const c = await db.campaign.findUniqueOrThrow({ where: { id: campaignId } });
   const secs = await currentSections(campaignId);
-  return { input: c.input, sections: Object.fromEntries(Object.entries(secs).map(([k, s]) => [k, s!.content])) };
+  const script = await db.campaignSelection.findUnique({
+    where: { campaignId_sectionKey: { campaignId, sectionKey: "scripts" } },
+    select: { itemIndex: true, itemTitle: true },
+  });
+  return {
+    input: c.input,
+    sections: Object.fromEntries(Object.entries(secs).map(([k, s]) => [k, s!.content])),
+    meta: {
+      schemaVersion: SECTION_SCHEMA_VERSION,
+      generatedFrom: Object.fromEntries(Object.entries(secs).flatMap(([k, s]) => (s!.generatedFrom ? [[k, s!.generatedFrom]] : []))),
+      script,
+    },
+  };
 }

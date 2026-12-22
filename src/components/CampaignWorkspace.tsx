@@ -3,7 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "./api";
-import { SectionPanel } from "./SectionPanel";
+import { SectionPanel, type ScriptSelection } from "./SectionPanel";
 import { GenerationProgress } from "./GenerationProgress";
 import { MANUAL_STATUSES, SECTION_META, SECTION_ORDER, statusLabel, type SectionKey } from "@/lib/campaign-schema";
 
@@ -12,6 +12,7 @@ type Section = { version: number; content: unknown; approved: boolean; source: s
 export function CampaignWorkspace({
   campaign,
   sections,
+  script,
   runningJobId,
   lastError,
   readOnly,
@@ -19,6 +20,7 @@ export function CampaignWorkspace({
 }: {
   campaign: { id: string; name: string; status: string };
   sections: Partial<Record<SectionKey, Section>>;
+  script: ScriptSelection | null;
   runningJobId: string | null;
   lastError: string | null;
   readOnly: boolean;
@@ -111,6 +113,9 @@ export function CampaignWorkspace({
                   className={`flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm ${active === k ? "bg-ink text-white" : sections[k] ? "hover:bg-black/5" : "text-muted hover:bg-black/5"}`}
                 >
                   {SECTION_META[k].title}
+                  {script?.stale.some((s) => s.key === k) && (
+                    <span role="img" aria-label="written for a different script" title="Written for a different script" className="ml-auto h-2 w-2 shrink-0 rounded-full bg-warn" />
+                  )}
                   {sections[k]?.approved && <span aria-label="approved" className={active === k ? "text-white" : "text-ok"}>✓</span>}
                 </button>
               </li>
@@ -118,7 +123,7 @@ export function CampaignWorkspace({
           </ul>
           <p className="mt-4 px-3 text-xs text-muted">AI: {providerLabel}</p>
         </nav>
-        <SectionPanel key={active} campaignId={campaign.id} sectionKey={active} section={sections[active]} readOnly={readOnly || Boolean(jobId)} />
+        <SectionPanel key={active} campaignId={campaign.id} sectionKey={active} section={sections[active]} script={script} readOnly={readOnly || Boolean(jobId)} />
       </div>
     </div>
   );

@@ -90,6 +90,7 @@ model Campaign {
   updatedAt      DateTime          @updatedAt
   organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   sections       CampaignSection[]
+  selections     CampaignSelection[]
   aiJobs         AIJob[]
   models         CampaignModel[]
   generations    Generation[]
@@ -106,7 +107,9 @@ model CampaignSection {
   key         String
   version     Int
   content     Json
-  source      String   // ai | manual | regenerate | alternative | expand | simplify | tone | translate | restore | template
+  schemaVersion Int    @default(1) // shape of `content`; older rows are upgraded on read (src/lib/section-versions.ts)
+  generatedFrom Json?  // { script: fingerprint } of the selected script this was built from; null = not built from one
+  source      String   // ai | manual | regenerate | alternative | expand | simplify | tone | translate | rebuild | restore | template
   approved    Boolean  @default(false)
   createdById String?
   createdAt   DateTime @default(now())
@@ -114,6 +117,20 @@ model CampaignSection {
 
   @@unique([campaignId, key, version])
   @@index([campaignId, key])
+}
+
+// The item a brand picked from a list section (today: the script to produce). No row = the first item.
+model CampaignSelection {
+  campaignId     String
+  sectionKey     String
+  itemIndex      Int
+  itemTitle      String   // finds the item again after an edit reorders the list
+  sectionVersion Int      // version it was picked from
+  selectedById   String?
+  selectedAt     DateTime @default(now())
+  campaign       Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, sectionKey])
 }
 
 model CampaignTemplate {
@@ -130,7 +147,7 @@ model AIJob {
   id             String       @id @default(cuid())
   organizationId String
   campaignId     String
-  jobType        String       // generate | section
+  jobType        String       // generate | section | rebuild | video
   inputData      Json         
   outputData     Json         
   status         String       @default("queued") // queued | running | succeeded | failed
@@ -138,6 +155,11 @@ model AIJob {
   progress       Int          @default(0)
   provider       String?
   errorMessage   String?
+  // Model tokens spent by the job. inputTokens excludes cached tokens.
+  inputTokens      Int        @default(0)
+  outputTokens     Int        @default(0)
+  cacheReadTokens  Int        @default(0)
+  cacheWriteTokens Int        @default(0)
   createdAt      DateTime     @default(now())
   finishedAt     DateTime?
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)

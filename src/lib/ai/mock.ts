@@ -3,6 +3,7 @@
  * input with deterministic templates, so the product works end to end without an
  * API key. Output is clearly more formulaic than Claude's; the UI labels it.
  */
+import type { Script } from "../selections";
 import type { CampaignInput, SectionContent, SectionKey } from "../campaign-schema";
 import type { BrandContext } from "./prompts";
 
@@ -95,16 +96,18 @@ export function mockAudience(input: CampaignInput, brand: BrandContext): Audienc
   };
 }
 
-type Seeded = { seed: number };
+/** `script` is the brand's selected script, for the sections built around it. */
+type MockOpts = { seed?: number; script?: Script };
 
 export function mockSection<K extends SectionKey>(
   key: K,
   input: CampaignInput,
   brand: BrandContext,
-  opts: Seeded = { seed: 0 },
+  opts: MockOpts = {},
 ): SectionContent<K> {
   const c = ctx(input, brand);
-  const s = opts.seed;
+  const s = opts.seed ?? 0;
+  const script = opts.script;
   const appDeadline = input.config.applicationDeadline || "TBD";
   const subDeadline = input.config.submissionDeadline || "TBD";
   const disclosure = c.gifted
@@ -220,12 +223,13 @@ export function mockSection<K extends SectionKey>(
           "Meet the submission deadline and respond to revision notes within 48 hours.",
         ],
         contentRequirements: [
+          ...(script ? [`Film "${script.title}" scene by scene, ending on: "${script.closingCta}"`] : []),
           `Vertical 9:16, ${input.config.deliverables[0] || "15–45 seconds"}`,
           "Clear audio; no copyrighted music (use platform-licensed or original audio).",
           "Burned-in captions or on-screen text for key points.",
           "Show the product name/packaging clearly at least once.",
         ],
-        mandatoryTalkingPoints: c.usps.slice(0, 3).concat(c.benefits.slice(0, 1)),
+        mandatoryTalkingPoints: (script ? [`Open with: "${script.openingHook}"`] : []).concat(c.usps.slice(0, 3).concat(c.benefits.slice(0, 1))),
         prohibitedClaims: [
           "Any result you haven't personally experienced.",
           "Medical, health, financial or earnings claims.",
@@ -309,13 +313,13 @@ export function mockSection<K extends SectionKey>(
     case "shotList":
       return {
         shots: [
-          { shot: "1", type: "Opening shot", description: "Hook delivered to camera, or the problem happening.", framing: "Medium close-up, 9:16", notes: "First frame must be interesting without sound." },
+          { shot: "1", type: "Opening shot", description: script ? `Deliver the hook to camera: "${script.openingHook}"` : "Hook delivered to camera, or the problem happening.", framing: "Medium close-up, 9:16", notes: "First frame must be interesting without sound." },
           { shot: "2", type: "Product close-up", description: `${c.product} packaging and logo, turned slowly in hand.`, framing: "Close-up, shallow depth if possible", notes: "Wipe fingerprints; avoid glare." },
           { shot: "3", type: "Product demonstration", description: `Using ${c.product} step by step.`, framing: "Over-the-shoulder or top-down", notes: "Show it actually working; no fake results." },
           { shot: "4", type: "Lifestyle footage", description: "Product in a natural setting from daily life.", framing: "Wide to medium", notes: "Real environment, natural light." },
           { shot: "5", type: "Reaction shot", description: "Genuine reaction after using it.", framing: "Close-up on face", notes: "Don't script the reaction." },
           { shot: "6", type: "Supporting footage", description: "Detail shots: texture, features, packaging contents.", framing: "Macro/close-up", notes: "2–3 seconds each; extra coverage helps editing." },
-          { shot: "7", type: "Final CTA", description: "Product held next to face while delivering the CTA.", framing: "Medium close-up", notes: "Leave 1 second of hold at the end for text overlay." },
+          { shot: "7", type: "Final CTA", description: script ? `Product held next to face while saying: "${script.closingCta}"` : "Product held next to face while delivering the CTA.", framing: "Medium close-up", notes: "Leave 1 second of hold at the end for text overlay." },
         ],
         equipmentTips: ["Phone rear camera, 4K/30fps if available", "Window light facing you", "Clip-on mic or quiet room", "Clean lens before every take"],
       } as SectionContent<K>;

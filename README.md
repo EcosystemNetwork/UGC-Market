@@ -38,6 +38,8 @@ npm run dev                 # http://localhost:3000
 ### AI provider
 
 - **No credentials:** an offline template generator fills every section, so the whole product works without an API key. Its output is formulaic, and *Change tone* / *Translate* need a real model.
+- **Local model:** install [Ollama](https://ollama.com), run `ollama pull gpt-oss:20b`, and set `AI_PROVIDER=ollama`. Campaign data stays on the machine. It only works where Ollama runs, so a hosted deployment needs one of the other options.
+- **Altare:** set `ALTARE_API_KEY` and `AI_PROVIDER=altare` to use hosted open models (`ALTARE_MODEL`, default `deepseek-v4.1-flash`). The Altare team needs a Token Plan or API credit.
 - **Claude:** set `ANTHROPIC_API_KEY` in `.env`. Or run `ant auth login` and set `AI_PROVIDER=anthropic`. The app uses `claude-opus-5-5` (override with `ANTHROPIC_MODEL`) with structured outputs, and server-side refusal fallbacks are enabled. The provider sits behind an interface in [src/lib/ai/provider.ts](src/lib/ai/provider.ts), so swapping models or vendors doesn't touch the pipeline.
 
 ## Creator marketplace

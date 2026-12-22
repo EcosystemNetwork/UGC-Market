@@ -310,6 +310,9 @@ export const SECTION_META: Record<SectionKey, { title: string; blurb: string }> 
 
 export const SECTION_ORDER: SectionKey[] = ["strategy", "brief", "concepts", "scripts", "shotList", "deliverables", "marketing", "admin", "quality"];
 
+/** Sections written around the one selected script, in the order they are rebuilt. */
+export const SCRIPT_DERIVED: SectionKey[] = ["shotList", "deliverables", "brief"];
+
 export function isSectionKey(k: string): k is SectionKey {
   return k in SECTION_SCHEMAS;
 }

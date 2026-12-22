@@ -4,6 +4,7 @@ import { requireCtx, canEdit } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { findCampaign } from "@/lib/campaigns";
 import { currentSections } from "@/lib/sections";
+import { currentScript, staleSections } from "@/lib/selections";
 import { normalizeInput, statusLabel } from "@/lib/campaign-schema";
 import { providerLabel } from "@/lib/ai/provider";
 import { CampaignWorkspace } from "@/components/CampaignWorkspace";
@@ -27,6 +28,7 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
   const c = await findCampaign(ctx.org.id, id);
   if (!c) notFound();
   const secs = await currentSections(c.id);
+  const choice = await currentScript(c.id, secs);
   const lastJob = await db.aIJob.findFirst({ where: { campaignId: c.id, jobType: "generate" }, orderBy: { createdAt: "desc" } });
   // Back from Stripe Checkout: confirm the escrow payment without waiting for the webhook.
   const paid = (await searchParams).paid;
@@ -135,6 +137,7 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
         <CampaignWorkspace
           campaign={{ id: c.id, name: c.name, status: c.status }}
           sections={sections}
+          script={choice && { index: choice.index, title: choice.script.title, stale: staleSections(secs, choice).map((key) => ({ key, approved: secs[key]!.approved })) }}
           runningJobId={running}
           lastError={lastJob?.status === "failed" ? lastJob.errorMessage : null}
           readOnly={!canEdit(ctx)}

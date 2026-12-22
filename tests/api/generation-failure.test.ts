@@ -8,7 +8,8 @@ vi.mock("@/lib/ai/provider", async (importOriginal) => {
     getProvider: () => {
       const real = actual.getProvider();
       return {
-        id: real.id,
+        ...real,
+        staleAfterMinutes: real.staleAfterMinutes,
         structured: async (req: Parameters<typeof real.structured>[0]) => {
           if (req.stage === "scripts") throw new actual.ProviderError("Simulated outage at the scripts stage.");
           return real.structured(req);

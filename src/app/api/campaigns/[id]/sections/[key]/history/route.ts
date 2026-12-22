@@ -2,7 +2,8 @@ import { db } from "@/lib/db";
 import { apiCtx, err, json, readJson } from "@/lib/http";
 import { findCampaign } from "@/lib/campaigns";
 import { isSectionKey } from "@/lib/campaign-schema";
-import { saveSection } from "@/lib/sections";
+import { saveSection, type GeneratedFrom } from "@/lib/sections";
+import { upgradeContent } from "@/lib/section-versions";
 import { audit } from "@/lib/audit";
 
 export async function GET(_req: Request, { params }: RouteContext<"/api/campaigns/[id]/sections/[key]/history">) {
@@ -16,9 +17,9 @@ export async function GET(_req: Request, { params }: RouteContext<"/api/campaign
     where: { campaignId: c.id, key },
     orderBy: { version: "desc" },
     take: 30,
-    select: { version: true, source: true, createdAt: true, content: true, approved: true },
+    select: { version: true, source: true, createdAt: true, content: true, approved: true, schemaVersion: true },
   });
-  return json({ versions: rows });
+  return json({ versions: rows.map(({ schemaVersion, ...r }) => ({ ...r, content: upgradeContent(key, r.content, schemaVersion) })) });
 }
 
 /** Restore an older version by copying it forward as the newest version. */
@@ -32,7 +33,9 @@ export async function POST(req: Request, { params }: RouteContext<"/api/campaign
   const body = await readJson<{ version?: number }>(req);
   const old = await db.campaignSection.findFirst({ where: { campaignId: c.id, key, version: Number(body?.version) } });
   if (!old) return err("Version not found", 404);
-  const row = await saveSection(c.id, key, old.content, "restore", ctx.user.id);
+  const row = await saveSection(c.id, key, upgradeContent(key, old.content, old.schemaVersion), "restore", ctx.user.id, {
+    generatedFrom: old.generatedFrom as GeneratedFrom | null,
+  });
   await audit(ctx.org.id, ctx.user.id, "section.restored", "campaign", c.id);
   return json({ ok: true, version: row.version });
 }

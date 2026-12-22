@@ -188,7 +188,7 @@ Schema rules:
 
 - Every field is required. Use empty strings or empty arrays rather than optional fields, so forms and renderers never branch on `undefined`.
 - Counts are set in the prompt, not the schema (5 concepts, 3 scripts, 5 alternative hooks). A wrong count is a quality issue, not a parse failure.
-- Changing a schema needs a `schemaVersion` bump and a migration function for stored content. **[Gap G5]** Add `schemaVersion: 1` to every stored section now.
+- Every stored section has a `schemaVersion`. To change a schema incompatibly, bump `SECTION_SCHEMA_VERSION` and add a migration in `src/lib/section-versions.ts`; old rows are upgraded when read.
 
 This is the seam the roadmap asks for. The P1 marketplace reads `brief`, `deliverables` and `marketing` as typed objects to build a creator listing. It does not re-parse prose.
 
@@ -212,7 +212,7 @@ This is the seam the roadmap asks for. The P1 marketplace reads `brief`, `delive
 
 Approved sections are skipped and fed forward as fixed context.
 
-**[Gap G3, continued]** When a script is selected, stages 6, 7 and 9 receive only the selected script (and its concept) under a `## Selected script (build around this)` heading, not all three scripts. Before any selection exists, the pipeline auto-selects script 0, so the brief is always tied to one script.
+Stages 6, 7 and 9 receive only the selected script and its concept, under `## Selected script (build around this)`, not all three scripts. Until a brand picks one, the first script is used. Each of those sections stores a fingerprint of the script it was built from (`generatedFrom`); it is stale when that differs from the current pick. Regenerating the scripts clears the pick. Only scripts can be selected: picking a concept would have no effect on later stages.
 
 ### 5.3 Prompt architecture
 
@@ -225,9 +225,9 @@ user:    ## Brand … ## Product … ## Audience  ← describeInput(input, brand
 ```
 
 - `SYSTEM_BASE` holds voice rules and the trust and compliance rules: no fabricated testimonials or results, no unsupported claims, required disclosure, licensed rather than transferred footage, music rights. It must not contain timestamps or IDs.
-- **Caching [Gap G6]:** pass `system` as a text block with `cache_control: { type: "ephemeral" }`, and put a second breakpoint after `describeInput`. Stages 2–11 then reuse the brand and product prefix. Check that `usage.cache_read_input_tokens > 0` from stage 2 onward.
+- **No prompt caching between stages (G6, dropped 2026-12-20).** Changing `output_config.format` invalidates the prompt cache, and every stage has its own schema, so breakpoints would add cache-write cost and never be read. Revisit only if stages move to one shared schema.
 - Every call checks `stop_reason` in this order: `refusal` (after fallback) → `max_tokens` → `parsed_output === null`. Each maps to a user-readable `ProviderError` (already implemented).
-- Record `usage` (input, output, cache read and cache write tokens) on the job row, for cost per campaign. **[Gap G7]**
+- Each job row records the Claude tokens it spent (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`), including failed jobs and refused calls. Video jobs don't record their one script call yet.
 
 ### 5.4 Section actions
 
@@ -372,10 +372,11 @@ Test tooling to add **[Gap G10]**: Vitest for schema, prompt and plan logic (tes
 | # | Gap | Size | Depends on |
 |---|---|---|---|
 | G10 | Vitest and Playwright harness, plus the acceptance tests for current behavior (1–17, 21, 23–25). **Vitest part done 2026-12-15** ([tests/README.md](../tests/README.md)): 73 tests cover 1, 4, 6, 8–12, 14–17, 21, 23–25; ★ 8, 9, 13 run live with `RUN_CLAUDE_TESTS=1`. Playwright (2, 3, 5, 7, 27, 28) still to do | M | none |
-| G5 | `schemaVersion` on stored sections, plus a migration hook | S | none |
-| G6, G7 | Prompt caching breakpoints, plus token usage on jobs | S | none |
-| G3 | Item selection, stale tracking, rebuild from selection; brief built from the selected script | M | G5 |
-| G2 | Stale markers in the editor nav | S | G3 |
+| G5 | **Done 2026-12-20.** `schemaVersion` on stored sections, plus a migration hook | S | none |
+| G6 | **Dropped 2026-12-20.** Caching can't hit across stages with different schemas (§5.3) | – | – |
+| G7 | **Done 2026-12-20.** Token usage on jobs | S | none |
+| G3 | **Done 2026-12-20 for scripts.** Item selection, stale tracking, rebuild from selection; brief built from the selected script | M | G5 |
+| G2 | Stale markers in the editor nav. **Done for script changes**; other upstream edits (e.g. strategy) aren't tracked | S | G3 |
 | G1 | Three-pane editor, `AssistantPanel`, `instruct` op | M | G3 |
 | G4 | `campaign_events` signal capture | S | G3 (for `item.selected`) |
 | G8 | Server-rendered PDF (`@react-pdf/renderer` on the Node runtime, stored in Supabase Storage `exports/`) | M | none |

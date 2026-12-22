@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { apiCtx, err, json, readJson } from "@/lib/http";
-import { cloneIntoNewCampaign, derivedColumns, findCampaign, initialInput, snapshot } from "@/lib/campaigns";
+import { cloneIntoNewCampaign, derivedColumns, findCampaign, initialInput, snapshot, type CampaignSnapshot } from "@/lib/campaigns";
 import { audit } from "@/lib/audit";
 
 /**
@@ -25,8 +25,7 @@ export async function POST(req: Request) {
   if (body.templateId) {
     const t = await db.campaignTemplate.findFirst({ where: { id: body.templateId, organizationId: ctx.org.id, kind: "campaign" } });
     if (!t) return err("Template not found", 404);
-    const data = t.templateData as { input?: unknown; sections?: Record<string, unknown> };
-    const c = await cloneIntoNewCampaign(ctx.org.id, ctx.user.id, { input: data.input, sections: data.sections ?? {} }, "");
+    const c = await cloneIntoNewCampaign(ctx.org.id, ctx.user.id, t.templateData as CampaignSnapshot, "");
     await audit(ctx.org.id, ctx.user.id, "campaign.from_template", "campaign", c.id);
     return json({ id: c.id, next: `/campaigns/${c.id}/setup` });
   }

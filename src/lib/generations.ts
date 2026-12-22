@@ -40,7 +40,7 @@ export async function startGeneration(job: { id: string; organizationId: string;
   const kind = jobKind(job.jobType);
   const input = (job.inputData ?? {}) as Record<string, unknown>;
   const title =
-    kind === "campaign" ? `Campaign: ${campaign?.name ?? "Untitled"}` : kind === "section" ? sectionTitle(input) : `Video: ${campaign?.name ?? "Untitled"}`;
+    job.jobType === "rebuild" ? `Rebuilt from the selected script: ${campaign?.name ?? "Untitled"}` : kind === "campaign" ? `Campaign: ${campaign?.name ?? "Untitled"}` : kind === "section" ? sectionTitle(input) : `Video: ${campaign?.name ?? "Untitled"}`;
   await db.generation.create({
     data: {
       userId,
@@ -103,7 +103,7 @@ export async function finishGeneration(jobId: string) {
       return;
     }
 
-    // Full campaign generation: the job's output lists sections; snapshot their content too.
+    // Full campaign generation or a rebuild: the job's output lists sections; snapshot their content too.
     const out = (job.outputData ?? {}) as { sections?: SectionKey[] };
     let sections: Record<string, unknown> = {};
     if (job.status === "succeeded" && out.sections?.length) {

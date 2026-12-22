@@ -1,4 +1,5 @@
 "use client";
+import type { ReactNode } from "react";
 import { humanize } from "@/lib/render";
 
 type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
@@ -13,11 +14,14 @@ function titleOf(o: Record<string, Json>): string | null {
 
 /* ------------------------------ read view ------------------------------ */
 
-export function ContentView({ value }: { value: unknown }) {
-  return <ViewNode value={value as Json} depth={0} />;
+/** Adds a control to each item of one top-level list, e.g. Select on every script. */
+export type ItemAction = { field: string; render: (index: number) => ReactNode };
+
+export function ContentView({ value, itemAction }: { value: unknown; itemAction?: ItemAction }) {
+  return <ViewNode value={value as Json} depth={0} itemAction={itemAction} />;
 }
 
-function ViewNode({ value, depth }: { value: Json; depth: number }) {
+function ViewNode({ value, depth, itemAction, renderItem }: { value: Json; depth: number; itemAction?: ItemAction; renderItem?: ItemAction["render"] }) {
   if (value === null || value === "") return <span className="text-muted">-</span>;
   if (typeof value === "string") return <p className="whitespace-pre-wrap leading-relaxed">{value}</p>;
   if (typeof value === "number" || typeof value === "boolean") return <span>{String(value)}</span>;
@@ -37,7 +41,12 @@ function ViewNode({ value, depth }: { value: Json; depth: number }) {
           if ("score" in o && "criterion" in o) return <ScoreRow key={i} o={o} />;
           return (
             <div key={i} className="rounded-md border border-line bg-paper/60 p-4">
-              {t && <h4 className="mb-3 font-semibold">{t}</h4>}
+              {(t || renderItem) && (
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                  {t && <h4 className="font-semibold">{t}</h4>}
+                  {renderItem?.(i)}
+                </div>
+              )}
               <dl className="grid gap-3">
                 {Object.entries(o)
                   .filter(([, x]) => x !== t)
@@ -59,7 +68,7 @@ function ViewNode({ value, depth }: { value: Json; depth: number }) {
       {Object.entries(value).map(([k, x]) => (
         <div key={k}>
           <dt className="mb-2 text-sm font-semibold">{humanize(k)}</dt>
-          <dd className="text-[15px]"><ViewNode value={x} depth={depth + 1} /></dd>
+          <dd className="text-[15px]"><ViewNode value={x} depth={depth + 1} renderItem={k === itemAction?.field ? itemAction.render : undefined} /></dd>
         </div>
       ))}
     </dl>

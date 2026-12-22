@@ -4,9 +4,10 @@ import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { finishGeneration } from "../generations";
 import { audit } from "../audit";
-import { normalizeInput, SECTION_META, SECTION_SCHEMAS, type CampaignInput, type SectionKey } from "../campaign-schema";
+import { normalizeInput, SCRIPT_DERIVED, SECTION_META, SECTION_SCHEMAS, type CampaignInput, type SectionKey } from "../campaign-schema";
 import { currentSections, saveSection } from "../sections";
-import { getProvider, ProviderError } from "./provider";
+import { currentScript, type ScriptChoice } from "../selections";
+import { getProvider, ProviderError, type TokenUsage } from "./provider";
 import { SYSTEM_BASE, describeInput, type BrandContext } from "./prompts";
 import { mockAnalysis, mockAudience, mockExpand, mockSection, mockSimplify, type Analysis, type Audience } from "./mock";
 
@@ -95,9 +96,33 @@ function contextBlock(parts: Record<string, unknown>) {
   return "\n\n## Work produced so far (keep consistent with it)\n" + entries.map(([k, v]) => `### ${k}\n${JSON.stringify(v)}`).join("\n\n");
 }
 
+/**
+ * Context for a section written around the selected script: that script and its concept stand in
+ * for the full lists, so the section can't mix in the scripts the brand didn't pick.
+ */
+function scriptContext(key: SectionKey, parts: Record<string, unknown>, concepts: unknown, choice: ScriptChoice | null) {
+  if (!choice || !SCRIPT_DERIVED.includes(key)) return contextBlock(parts);
+  const others = Object.fromEntries(Object.entries(parts).filter(([k]) => k !== SECTION_META.concepts.title && k !== SECTION_META.scripts.title));
+  const concept = (concepts as { concepts?: { title: string }[] } | undefined)?.concepts?.find((c) => c.title === choice.script.basedOnConcept);
+  return `${contextBlock(others)}\n\n## Selected script (build around this)\nThe brand chose to produce this script. Write this section for it alone.\n${JSON.stringify({ script: choice.script, concept })}`;
+}
+
+const builtFrom = (key: SectionKey, choice: ScriptChoice | null) => (choice && SCRIPT_DERIVED.includes(key) ? { script: choice.fingerprint } : null);
+
+/** Adds up a job's token usage; `columns()` is spread into the job update that ends it. */
+function usageMeter() {
+  const total: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  return {
+    add: (u: TokenUsage) => {
+      for (const k of Object.keys(total) as (keyof TokenUsage)[]) total[k] += u[k];
+    },
+    columns: () => ({ inputTokens: total.input, outputTokens: total.output, cacheReadTokens: total.cacheRead, cacheWriteTokens: total.cacheWrite }),
+  };
+}
+
 /** Jobs left "running" by a server restart would block the campaign forever; fail them. */
 export async function reapStaleJobs(campaignId: string) {
-  const cutoff = new Date(Date.now() - 15 * 60 * 1000);
+  const cutoff = new Date(Date.now() - getProvider().staleAfterMinutes * 60 * 1000);
   await db.aIJob.updateMany({
     where: { campaignId, jobType: { not: "video" }, status: { in: ["queued", "running"] }, createdAt: { lt: cutoff } },
     data: { status: "failed", errorMessage: "The job was interrupted (server restart or timeout). Retry it.", finishedAt: new Date() },
@@ -113,6 +138,7 @@ export async function runGeneration(jobId: string) {
   const job = await db.aIJob.findUnique({ where: { id: jobId } });
   if (!job || job.status !== "queued") return;
   const provider = getProvider();
+  const usage = usageMeter();
   await updateJob(jobId, { status: "running", provider: provider.id, progress: 2 });
 
   try {
@@ -123,13 +149,15 @@ export async function runGeneration(jobId: string) {
     let analysis: Analysis | undefined;
     let audience: Audience | undefined;
     const done: string[] = [];
+    let choice = await currentScript(campaign.id, existing);
+    const concepts = () => produced[SECTION_META.concepts.title] ?? existing.concepts?.content;
 
     // Approved sections are kept as-is and fed forward as context.
     for (const [k, s] of Object.entries(existing)) if (s?.approved) produced[SECTION_META[k as SectionKey].title] = s.content;
 
     for (let i = 0; i < STAGES.length; i++) {
       const stage = STAGES[i];
-      await updateJob(jobId, { stage: stage.id, progress: Math.round((i / STAGES.length) * 100) });
+      await updateJob(jobId, { stage: stage.id, progress: Math.round((i / STAGES.length) * 100), ...usage.columns() });
 
       if (stage.kind === "analysis") {
         analysis = await provider.structured({
@@ -139,6 +167,7 @@ export async function runGeneration(jobId: string) {
           prompt: `${inputText}\n\n## Task\nAnalyze this brief. Summarize the product, list key benefits, the proof points a creator can show on camera, claim risks (anything that would need substantiation or contradicts stated limitations), and one category insight about what works in UGC for this category.`,
           mock: () => mockAnalysis(input, brand),
           effort: "low",
+          onUsage: usage.add,
         });
         continue;
       }
@@ -150,6 +179,7 @@ export async function runGeneration(jobId: string) {
           prompt: `${inputText}${contextBlock({ "Brief analysis": analysis })}\n\n## Task\nBuild the audience strategy: primary persona, segments, pain points, motivations, purchase objections and language cues creators should use.`,
           mock: () => mockAudience(input, brand),
           effort: "low",
+          onUsage: usage.add,
         });
         continue;
       }
@@ -163,10 +193,16 @@ export async function runGeneration(jobId: string) {
         stage: stage.id,
         schema: SECTION_SCHEMAS[key] as z.ZodType<unknown>,
         system: SYSTEM_BASE,
-        prompt: `${inputText}${contextBlock({ "Brief analysis": analysis, "Audience strategy": audience, ...produced })}\n\n## Task\n${STAGE_TASKS[key]}`,
-        mock: () => mockSection(key, input, brand),
+        prompt: `${inputText}${scriptContext(key, { "Brief analysis": analysis, "Audience strategy": audience, ...produced }, concepts(), choice)}\n\n## Task\n${STAGE_TASKS[key]}`,
+        mock: () => mockSection(key, input, brand, { script: choice?.script }),
+        onUsage: usage.add,
       });
-      await saveSection(campaign.id, key, content, "ai", null);
+      await saveSection(campaign.id, key, content, "ai", null, { generatedFrom: builtFrom(key, choice) });
+      if (key === "scripts") {
+        // The pick referred to the scripts just replaced; start again from the first new one.
+        await db.campaignSelection.deleteMany({ where: { campaignId: campaign.id, sectionKey: "scripts" } });
+        choice = await currentScript(campaign.id, await currentSections(campaign.id));
+      }
       produced[SECTION_META[key].title] = content;
       done.push(key);
     }
@@ -177,6 +213,7 @@ export async function runGeneration(jobId: string) {
       progress: 100,
       stage: "done",
       finishedAt: new Date(),
+      ...usage.columns(),
       outputData: { sections: done, analysis, audience } as Prisma.InputJsonValue,
     });
     await audit(job.organizationId, null, "campaign.generated", "campaign", campaign.id);
@@ -184,7 +221,7 @@ export async function runGeneration(jobId: string) {
     const message = e instanceof ProviderError ? e.message : e instanceof Error ? `Generation failed: ${e.message}` : "Generation failed.";
     console.error("[generation]", jobId, e);
     // Sections saved before the failure stay in place; nothing already generated is lost.
-    await updateJob(jobId, { status: "failed", errorMessage: message, finishedAt: new Date() });
+    await updateJob(jobId, { status: "failed", errorMessage: message, finishedAt: new Date(), ...usage.columns() });
     // Failed generations don't count against the monthly allowance; give back a purchased credit too.
     if ((job.inputData as { usedCredit?: boolean })?.usedCredit) {
       await db.subscription.update({ where: { organizationId: job.organizationId }, data: { credits: { increment: 1 } } });
@@ -221,6 +258,7 @@ export async function runSectionOp(jobId: string, userId: string) {
   const job = await db.aIJob.findUnique({ where: { id: jobId } });
   if (!job || job.status !== "queued") return;
   const provider = getProvider();
+  const usage = usageMeter();
   await updateJob(jobId, { status: "running", provider: provider.id, progress: 10 });
   const { key, op, arg, seed } = job.inputData as { key: SectionKey; op: SectionOp; arg?: string; seed?: number };
   try {
@@ -236,30 +274,93 @@ export async function runSectionOp(jobId: string, userId: string) {
         ? { Strategy: sections.strategy.content }
         : {};
 
+    // Rewriting from scratch uses the selected script; edits to the current text keep what it was built from.
+    const rewrite = op === "regenerate" || op === "alternative";
+    const choice = rewrite && SCRIPT_DERIVED.includes(key) ? await currentScript(campaign.id, sections) : null;
+
     const mock = (): unknown => {
-      if (op === "regenerate" || op === "alternative") return mockSection(key, input, brand, { seed: seed ?? 1 });
+      if (rewrite) return mockSection(key, input, brand, { seed: seed ?? 1, script: choice?.script });
       if (!current) return mockSection(key, input, brand);
       if (op === "simplify") return mockSimplify(current.content);
       if (op === "expand") return mockExpand(current.content);
-      throw new ProviderError(`"${op === "tone" ? "Change tone" : "Translate"}" needs Claude. Set ANTHROPIC_API_KEY in .env (or run \`ant auth login\` and set AI_PROVIDER=anthropic), then restart the server.`);
+      throw new ProviderError(`"${op === "tone" ? "Change tone" : "Translate"}" needs an AI model. Set AI_PROVIDER in .env (see .env.example), then restart the server.`);
     };
 
     const content = await provider.structured({
       stage: `${key}:${op}`,
       schema: SECTION_SCHEMAS[key] as z.ZodType<unknown>,
       system: SYSTEM_BASE,
-      prompt: `${describeInput(input, brand)}${contextBlock(otherContext)}\n\n## Current "${SECTION_META[key].title}" section\n${JSON.stringify(current?.content ?? null)}\n\n## Task\n${opInstruction(op, arg)}\nTask for this section in general: ${STAGE_TASKS[key]}`,
+      prompt: `${describeInput(input, brand)}${scriptContext(key, otherContext, sections.concepts?.content, choice)}\n\n## Current "${SECTION_META[key].title}" section\n${JSON.stringify(current?.content ?? null)}\n\n## Task\n${opInstruction(op, arg)}\nTask for this section in general: ${STAGE_TASKS[key]}`,
       mock,
+      onUsage: usage.add,
     });
-    await saveSection(campaign.id, key, content, op, userId);
-    await updateJob(jobId, { status: "succeeded", progress: 100, stage: "done", finishedAt: new Date() });
+    await saveSection(campaign.id, key, content, op, userId, rewrite ? { generatedFrom: builtFrom(key, choice) } : {});
+    await updateJob(jobId, { status: "succeeded", progress: 100, stage: "done", finishedAt: new Date(), ...usage.columns() });
     await audit(job.organizationId, userId, `section.${op}`, "campaign", campaign.id);
   } catch (e) {
     const message = e instanceof ProviderError ? e.message : e instanceof Error ? e.message : "Action failed.";
     console.error("[section-op]", jobId, e);
-    await updateJob(jobId, { status: "failed", errorMessage: message, finishedAt: new Date() });
+    await updateJob(jobId, { status: "failed", errorMessage: message, finishedAt: new Date(), ...usage.columns() });
   }
   await finishGeneration(jobId);
 }
+
+/* ------------------------------------------------------------------ */
+/* Rebuild from the selected script                                    */
+/* ------------------------------------------------------------------ */
+
+/** Rewrite the given script-derived sections around the selected script. Finished ones are kept if a later one fails. */
+export async function runRebuild(jobId: string, userId: string) {
+  const job = await db.aIJob.findUnique({ where: { id: jobId } });
+  if (!job || job.status !== "queued") return;
+  const provider = getProvider();
+  const usage = usageMeter();
+  await updateJob(jobId, { status: "running", provider: provider.id, progress: 5 });
+  const requested = (job.inputData as { keys: SectionKey[] }).keys;
+  const keys = SCRIPT_DERIVED.filter((k) => requested.includes(k));
+  try {
+    const { campaign, brand, input } = await loadContext(job.campaignId);
+    const sections = await currentSections(campaign.id);
+    const choice = await currentScript(campaign.id, sections);
+    if (!choice) throw new Error("There's no script to build from yet.");
+
+    const context: Record<string, unknown> = { [SECTION_META.strategy.title]: sections.strategy?.content };
+    // Sections that aren't being rebuilt stay as they are, so the new ones have to agree with them.
+    for (const k of SCRIPT_DERIVED) if (!keys.includes(k) && sections[k]?.generatedFrom?.script === choice.fingerprint) context[SECTION_META[k].title] = sections[k]!.content;
+    const quality = sections.quality?.content as { complianceFlags?: unknown; requiredDisclosures?: unknown } | undefined;
+    if (quality) context["Compliance review"] = { complianceFlags: quality.complianceFlags, requiredDisclosures: quality.requiredDisclosures };
+
+    for (const [i, key] of keys.entries()) {
+      await updateJob(jobId, { stage: key, progress: Math.max(5, Math.round((i / keys.length) * 100)), ...usage.columns() });
+      const content = await provider.structured({
+        stage: `${key}:rebuild`,
+        schema: SECTION_SCHEMAS[key] as z.ZodType<unknown>,
+        system: SYSTEM_BASE,
+        prompt: `${describeInput(input, brand)}${scriptContext(key, context, sections.concepts?.content, choice)}\n\n## Task\n${STAGE_TASKS[key]}`,
+        mock: () => mockSection(key, input, brand, { script: choice.script }),
+        onUsage: usage.add,
+      });
+      await saveSection(campaign.id, key, content, "rebuild", userId, { generatedFrom: builtFrom(key, choice) });
+      context[SECTION_META[key].title] = content;
+    }
+    await updateJob(jobId, {
+      status: "succeeded",
+      progress: 100,
+      stage: "done",
+      finishedAt: new Date(),
+      ...usage.columns(),
+      outputData: { sections: keys, script: choice.script.title } as Prisma.InputJsonValue,
+    });
+    await audit(job.organizationId, userId, "campaign.rebuilt_from_script", "campaign", campaign.id);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Rebuild failed.";
+    console.error("[rebuild]", jobId, e);
+    await updateJob(jobId, { status: "failed", errorMessage: message, finishedAt: new Date(), ...usage.columns() });
+  }
+  await finishGeneration(jobId);
+}
+
+/** Job types that write campaign sections. One at a time per campaign. */
+export const SECTION_JOB_TYPES = ["generate", "section", "rebuild"];
 
 export type { CampaignInput };

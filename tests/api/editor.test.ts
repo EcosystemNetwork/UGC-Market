@@ -98,7 +98,7 @@ describe("section AI actions", () => {
     const before = (await currentSections(id)).brief!.version;
     const { job } = await runAi("brief", "translate", "French");
     expect(job?.status).toBe("failed");
-    expect(job?.error).toMatch(/needs Claude/);
+    expect(job?.error).toMatch(/needs an AI model/);
     expect((await currentSections(id)).brief!.version).toBe(before);
   });
 

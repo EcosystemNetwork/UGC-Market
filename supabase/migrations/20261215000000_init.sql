@@ -115,6 +115,7 @@ create table public.campaign_selections (
   campaign_id     uuid not null references public.campaigns (id) on delete cascade,
   section_key     text not null check (section_key in ('concepts', 'scripts')),
   item_index      integer not null check (item_index >= 0),
+  item_title      text not null, -- finds the item again after an edit reorders the list
   section_version integer not null,
   selected_by     uuid references auth.users (id) on delete set null,
   selected_at     timestamptz not null default now(),

@@ -2,6 +2,7 @@ import { requireCtx } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getUsage } from "@/lib/plans";
 import { SECTION_META, isSectionKey } from "@/lib/campaign-schema";
+import { upgradeContent } from "@/lib/section-versions";
 import { toMarkdown } from "@/lib/render";
 import { CopyButton, DeleteTemplateButton, NewCampaignButton } from "@/components/NewCampaignActions";
 
@@ -48,7 +49,8 @@ export default async function Templates() {
       ) : (
         <ul className="mt-3 space-y-3">
           {sections.map((t) => {
-            const d = t.templateData as { sectionKey?: string; content?: unknown };
+            const d = t.templateData as { sectionKey?: string; content?: unknown; schemaVersion?: number };
+            const content = d.sectionKey && isSectionKey(d.sectionKey) ? upgradeContent(d.sectionKey, d.content, d.schemaVersion ?? 1) : d.content;
             const title = d.sectionKey && isSectionKey(d.sectionKey) ? SECTION_META[d.sectionKey].title : "Section";
             return (
               <li key={t.id} className="card p-5">
@@ -58,7 +60,7 @@ export default async function Templates() {
                     <p className="text-xs text-muted">{title} · saved {t.createdAt.toLocaleDateString()}</p>
                   </div>
                   <div className="flex gap-2">
-                    <CopyButton text={`# ${title}\n\n${toMarkdown(d.content)}`} label="Copy as Markdown" />
+                    <CopyButton text={`# ${title}\n\n${toMarkdown(content)}`} label="Copy as Markdown" />
                     <DeleteTemplateButton id={t.id} />
                   </div>
                 </div>

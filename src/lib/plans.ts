@@ -86,7 +86,7 @@ export async function getUsage(organizationId: string) {
   const since = monthStart();
   const [generations, actions, videos] = await Promise.all([
     db.aIJob.count({ where: { organizationId, jobType: "generate", createdAt: { gte: since }, status: { not: "failed" } } }),
-    db.aIJob.count({ where: { organizationId, jobType: "section", createdAt: { gte: since }, status: { not: "failed" } } }),
+    db.aIJob.count({ where: { organizationId, jobType: { in: ["section", "rebuild"] }, createdAt: { gte: since }, status: { not: "failed" } } }),
     countPlanVideos(organizationId, since),
   ]);
   const limits = PLANS[plan];

@@ -8,7 +8,7 @@ import { isSectionKey } from "@/lib/campaign-schema";
 import { currentSections } from "@/lib/sections";
 import { getUsage } from "@/lib/plans";
 import { rateLimit } from "@/lib/rate-limit";
-import { reapStaleJobs, runSectionOp, SECTION_OPS, type SectionOp } from "@/lib/ai/pipeline";
+import { reapStaleJobs, runSectionOp, SECTION_JOB_TYPES, SECTION_OPS, type SectionOp } from "@/lib/ai/pipeline";
 
 export async function POST(req: Request, { params }: RouteContext<"/api/campaigns/[id]/sections/[key]/ai">) {
   const ctx = await apiCtx({ write: true });
@@ -26,7 +26,7 @@ export async function POST(req: Request, { params }: RouteContext<"/api/campaign
     return err("This section is approved. Unapprove it before replacing it.", 409);
 
   await reapStaleJobs(c.id);
-  const busy = await db.aIJob.findFirst({ where: { campaignId: c.id, jobType: { in: ["generate", "section"] }, status: { in: ["queued", "running"] } } });
+  const busy = await db.aIJob.findFirst({ where: { campaignId: c.id, jobType: { in: SECTION_JOB_TYPES }, status: { in: ["queued", "running"] } } });
   if (busy) return err("Another AI job is running on this campaign. Wait for it to finish.", 409);
   if (!rateLimit(`ai:${ctx.user.id}`, 30, 10 * 60 * 1000).ok) return err("Slow down a little: too many AI actions in 10 minutes.", 429);
   const usage = await getUsage(ctx.org.id);

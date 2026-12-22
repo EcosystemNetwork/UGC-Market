@@ -5,10 +5,12 @@ Acceptance tests from [docs/SPEC.md §9](../docs/SPEC.md). They call the real ro
 ```bash
 npm test                          # all offline tests
 RUN_CLAUDE_TESTS=1 npm test -- tests/live   # also run the billed Claude tests (spec ★)
+RUN_LIVE_AI=ollama npm test -- tests/live   # the same tests on the local model (or altare)
 ```
 
 | File | Covers (spec §9) |
 |---|---|
+| `unit/open-models.test.ts` | Ollama and Altare providers against a stub server: request shape, corrective retry, error messages |
 | `unit/schemas.test.ts` | 6, offline 8/9, wizard input normalization, Markdown export |
 | `api/auth-tenancy.test.ts` | 1, 4, 25 |
 | `api/generation.test.ts` | 6, 8, 9, 10, 12, 14 |
@@ -19,6 +21,9 @@ RUN_CLAUDE_TESTS=1 npm test -- tests/live   # also run the billed Claude tests (
 | `api/marketplace-ai.test.ts` | Paid AI roster hire rendered through the video pipeline |
 | `api/marketplace-ops.test.ts` | Video uploads and access, auto-approve and cron, admin dispute resolution, notifications |
 | `api/storage.test.ts` | Disk and S3-compatible storage (fake S3 server), delivery upload failures, admin video playback, brand updates read state |
+| `api/script-selection.test.ts` | 18: picking a script, stale marks, rebuild, copies, refusals |
+| `api/token-usage.test.ts` | Tokens recorded on jobs; only the picked script is sent |
+| `unit/section-versions.test.ts` | Upgrading stored sections |
 | `live/claude.test.ts` | ★ 8, 9, 13 (skipped unless `RUN_CLAUDE_TESTS=1`) |
 
 Not covered yet: 2, 3, 5, 7 (redirects, autosave timing and prefill in the browser), 27, 28 (accessibility, performance). These need Playwright. Tests for gaps G1–G9 are added with those features.

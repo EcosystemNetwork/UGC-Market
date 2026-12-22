@@ -4,6 +4,7 @@ import { apiCtx, err, json, readJson } from "@/lib/http";
 import { findCampaign, snapshot } from "@/lib/campaigns";
 import { isSectionKey } from "@/lib/campaign-schema";
 import { currentSections } from "@/lib/sections";
+import { SECTION_SCHEMA_VERSION } from "@/lib/section-versions";
 import { getUsage } from "@/lib/plans";
 import { audit } from "@/lib/audit";
 
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
     const sec = (await currentSections(c.id))[body.sectionKey];
     if (!sec) return err("That section hasn't been generated yet.");
     kind = "section";
-    data = { sectionKey: body.sectionKey, content: sec.content, fromCampaign: c.name };
+    data = { sectionKey: body.sectionKey, content: sec.content, schemaVersion: SECTION_SCHEMA_VERSION, fromCampaign: c.name };
     name ||= `${c.name}: ${body.sectionKey}`;
   } else {
     data = await snapshot(c.id);

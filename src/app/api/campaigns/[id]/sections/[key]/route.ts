@@ -17,7 +17,7 @@ export async function PUT(req: Request, { params }: RouteContext<"/api/campaigns
   const parsed = SECTION_SCHEMAS[key].safeParse(body?.content);
   if (!parsed.success) return err("That edit doesn't match the section's structure.");
   const cur = (await currentSections(c.id))[key];
-  const row = await saveSection(c.id, key, parsed.data, "manual", ctx.user.id, cur?.approved ?? false);
+  const row = await saveSection(c.id, key, parsed.data, "manual", ctx.user.id, { approved: cur?.approved });
   await db.campaign.update({ where: { id: c.id }, data: { updatedAt: new Date() } });
   await audit(ctx.org.id, ctx.user.id, "section.edited", "campaign", c.id);
   return json({ ok: true, version: row.version });
