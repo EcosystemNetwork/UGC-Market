@@ -39,7 +39,7 @@ function mock(text: string, title: string): DocumentBrief {
   const perCreator = amount ? Math.round((isTotal ? amount / count : amount) * 100) / 100 : 150;
   const mentioned = PLATFORMS.filter((p) => text.toLowerCase().includes(p.toLowerCase())).slice(0, 4);
   return {
-    title: `UGC brief: ${head}`.slice(0, 120),
+    title: (/\bugc\b/i.test(head) ? head : `UGC brief: ${head}`).slice(0, 120),
     product: head.slice(0, 120),
     description: lines.slice(0, 6).join("\n\n").slice(0, 4000) || head,
     audience: "",

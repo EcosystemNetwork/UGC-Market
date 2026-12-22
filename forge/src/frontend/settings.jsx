@@ -7,6 +7,7 @@ const App = () => {
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [keyPrefix, setKeyPrefix] = useState(null);
+  const [source, setSource] = useState(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
 
@@ -17,6 +18,7 @@ const App = () => {
       else {
         setBaseUrl(r.baseUrl);
         setKeyPrefix(r.keyPrefix);
+        setSource(r.source);
       }
     });
   }, []);
@@ -30,6 +32,7 @@ const App = () => {
     else {
       setApiKey("");
       setKeyPrefix(r.keyPrefix);
+      setSource("site");
       setMsg({ tone: "success", text: `Connected to ${r.baseUrl}. ${r.briefs} brief(s) visible to this key.` });
     }
   };
@@ -40,6 +43,11 @@ const App = () => {
       <Stack space="space.200">
         <Heading size="medium">UGC Market</Heading>
         <Text>Connect this site to your UGC Market account so teams can draft paid UGC briefs from Confluence pages and Jira issues, and so the UGC Campaign Agent in Rovo can act for you. Publishing a brief, paying and releasing money always stay with a person in UGC Market.</Text>
+        {source === "default" && (
+          <SectionMessage appearance="information">
+            <Text>This site is using the app's shared demo account, so everything works without setup. To use your own UGC Market account, enter its URL and API key below.</Text>
+          </SectionMessage>
+        )}
         <Box>
           <Label labelFor="baseUrl">UGC Market URL</Label>
           <Textfield id="baseUrl" placeholder="https://ugc-market.example.com" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />

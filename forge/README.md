@@ -41,7 +41,8 @@ The Forge app is registered (Developer Space "UGC Market") and deployed to produ
    forge install -d -e production -p Jira         # -d = the Atlassian demo site; or -s <you>.atlassian.net
    forge install -d -e production -p Confluence
    ```
-3. Jira: **Apps → Manage apps → UGC Market**. Confluence: **Settings → UGC Market**. Paste the URL and key, then **Save and test**. Do this in both products.
+3. **Default connection (already set):** the app reads the encrypted Forge variables `UGC_BASE_URL` and `UGC_API_KEY`, which point to a shared demo account on the live server ("Lumen Skin Co (demo)"). So any fresh install works with no setup, including a judge's. To change the key: `echo -n ugcm_… | forge variables set -e production --encrypt --read-secret-value --non-interactive UGC_API_KEY`, then `forge deploy -e production`.
+   To use a different account on one site: Jira **Apps → Manage apps → UGC Market**, Confluence **Settings → UGC Market**. Paste the URL and key, then **Save and test**. Saved site settings take priority over the default.
 4. For judges: turn on sharing and copy the install link in the [developer console](https://developer.atlassian.com/console/myapps/ae7de4c4-5bff-4677-88bd-ec07c07ac28f/manage/distribution).
 
 **The live server uses Neon Postgres** (`DATABASE_URL` on Railway). Uploads and videos stay on the `/data` volume, which also keeps the old SQLite database as a backup.
@@ -60,7 +61,7 @@ Tests: `npm test` (text/ADF helpers). Backend tests for `/api/v1/briefs/from-doc
 - [ ] `ANTHROPIC_API_KEY` set on Railway (without it a simple offline extractor is used, not Claude)
 - [x] Registered and deployed to production
 - [x] Installed on the demo site, one-atlas-q8w2b.atlassian.net (Jira and Confluence)
-- [ ] Connected with a UGC Market API key in both products
+- [x] Connected: default demo account via Forge variables (works on any install); live API checked with the key
 - [ ] Install link for judges (Developer Console → Distribution)
 - [ ] Demo video **under 5 minutes** on YouTube (script below)
 - [ ] Devpost: category (software teams or business teams), and the Rovo agent bonus

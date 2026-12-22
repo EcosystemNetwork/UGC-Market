@@ -72,7 +72,7 @@ resolver.define("createHireIssues", safe(async ({ context }) => {
 resolver.define("getSettings", safe(async ({ context }) => {
   if (!SETTINGS_MODULES.has(context.moduleKey)) return { error: "Not allowed here." };
   const cfg = await getConfig();
-  return { baseUrl: cfg?.baseUrl ?? "", keyPrefix: cfg?.apiKey ? cfg.apiKey.slice(0, 11) : null };
+  return { baseUrl: cfg?.baseUrl ?? "", keyPrefix: cfg?.apiKey ? cfg.apiKey.slice(0, 11) : null, source: cfg?.source ?? null };
 }));
 
 resolver.define("saveSettings", safe(async ({ payload, context }) => {
