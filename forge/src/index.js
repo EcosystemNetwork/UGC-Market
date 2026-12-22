@@ -1,4 +1,4 @@
-import Resolver from "@forge/resolver";
+import * as ResolverModule from "@forge/resolver";
 import { getConfig, saveConfig, ugc, ugcApi } from "./lib/ugc.js";
 import { links } from "./lib/atlassian.js";
 import { normaliseBaseUrl, rovoContext } from "./lib/text.js";
@@ -9,6 +9,8 @@ const DECISIONS = new Set(["accept", "reject", "request_revision", "request_rele
 
 /* ---------- UI resolvers (macro, issue panel, settings) ---------- */
 
+// @forge/resolver is CommonJS; in an ES-module bundle its class may sit one "default" deeper.
+const Resolver = ResolverModule.default?.default ?? ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 
 /** Where the UI is: a Confluence page or a Jira issue. */
