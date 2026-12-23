@@ -57,10 +57,6 @@ A campaign can be posted as a **paid brief**: price per creator, number of creat
 - **File storage.** Rendered videos, deliveries and product images go to local disk by default. Set `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (plus `S3_REGION` and `S3_ENDPOINT` for R2, Supabase, MinIO and others) to keep them in a private S3-compatible bucket ([src/lib/storage.ts](src/lib/storage.ts)). The app still checks access and streams the files itself. Files already on disk keep working; move them with `npx tsx --env-file=.env prisma/move-storage-to-bucket.ts`.
 - **AI agents.** Owners and admins create keys under Settings → Agent access. Agents use REST (`/api/v1/creators`, `/api/v1/briefs`, `/api/v1/applications/:id`) or MCP (`/api/mcp`, stateless Streamable HTTP). They can search, draft briefs, accept, request revisions and recommend a release; **publishing, paying, cancelling and releasing always wait for a person in the app.** Setup guide: `/for-agents`.
 
-## Atlassian app (Jira, Confluence, Rovo)
-
-[forge/](forge/) holds an Atlassian Forge app built for Codegeist 2026. It has a Rovo agent, a Confluence macro and a Jira issue panel that turn a Confluence page or Jira issue into a paid brief, follow its applicants and videos, and create Jira tasks for hires. It uses the agent API plus `POST /api/v1/briefs/from-document`, which drafts a brief from a document's text (also available as the MCP tool `draft_brief_from_document`). Setup: [forge/README.md](forge/README.md).
-
 ## Before production
 
 | Gap | Where |
