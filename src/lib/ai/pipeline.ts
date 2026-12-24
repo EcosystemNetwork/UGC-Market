@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
+import { publishJob } from "../live";
 import { finishGeneration } from "../generations";
 import { audit } from "../audit";
 import { normalizeInput, SCRIPT_DERIVED, SECTION_META, SECTION_SCHEMAS, type CampaignInput, type SectionKey } from "../campaign-schema";
@@ -69,26 +70,24 @@ const STAGE_TASKS: Record<SectionKey, string> = {
 };
 
 type Stage =
-  | { id: string; label: string; kind: "analysis" }
-  | { id: string; label: string; kind: "audience" }
-  | { id: string; label: string; kind: "section"; key: SectionKey };
+  | { id: string; kind: "analysis" }
+  | { id: string; kind: "audience" }
+  | { id: string; kind: "section"; key: SectionKey };
 
 /** The nine stages from the PRD; stage 9 compiles the brief, recruitment kit and admin pack. */
 const STAGES: Stage[] = [
-  { id: "analyze", label: "Analyzing the brief", kind: "analysis" },
-  { id: "audience", label: "Building the audience strategy", kind: "audience" },
-  { id: "strategy", label: "Writing the campaign strategy", kind: "section", key: "strategy" },
-  { id: "concepts", label: "Generating video concepts", kind: "section", key: "concepts" },
-  { id: "scripts", label: "Writing scripts", kind: "section", key: "scripts" },
-  { id: "shotList", label: "Building the shot list", kind: "section", key: "shotList" },
-  { id: "deliverables", label: "Specifying deliverables", kind: "section", key: "deliverables" },
-  { id: "quality", label: "Compliance and quality check", kind: "section", key: "quality" },
-  { id: "brief", label: "Compiling the creator brief", kind: "section", key: "brief" },
-  { id: "marketing", label: "Compiling the recruitment kit", kind: "section", key: "marketing" },
-  { id: "admin", label: "Compiling campaign administration", kind: "section", key: "admin" },
+  { id: "analyze", kind: "analysis" },
+  { id: "audience", kind: "audience" },
+  { id: "strategy", kind: "section", key: "strategy" },
+  { id: "concepts", kind: "section", key: "concepts" },
+  { id: "scripts", kind: "section", key: "scripts" },
+  { id: "shotList", kind: "section", key: "shotList" },
+  { id: "deliverables", kind: "section", key: "deliverables" },
+  { id: "quality", kind: "section", key: "quality" },
+  { id: "brief", kind: "section", key: "brief" },
+  { id: "marketing", kind: "section", key: "marketing" },
+  { id: "admin", kind: "section", key: "admin" },
 ];
-
-export const STAGE_LABELS: Record<string, string> = { ...Object.fromEntries(STAGES.map((s) => [s.id, s.label])), done: "Complete" };
 
 function contextBlock(parts: Record<string, unknown>) {
   const entries = Object.entries(parts).filter(([, v]) => v !== undefined);
@@ -123,14 +122,18 @@ function usageMeter() {
 /** Jobs left "running" by a server restart would block the campaign forever; fail them. */
 export async function reapStaleJobs(campaignId: string) {
   const cutoff = new Date(Date.now() - getProvider().staleAfterMinutes * 60 * 1000);
+  const stale = await db.aIJob.findMany({ where: { campaignId, jobType: { not: "video" }, status: { in: ["queued", "running"] }, createdAt: { lt: cutoff } }, select: { id: true } });
+  if (!stale.length) return;
   await db.aIJob.updateMany({
-    where: { campaignId, jobType: { not: "video" }, status: { in: ["queued", "running"] }, createdAt: { lt: cutoff } },
+    where: { id: { in: stale.map((j) => j.id) }, status: { in: ["queued", "running"] } },
     data: { status: "failed", errorMessage: "The job was interrupted (server restart or timeout). Retry it.", finishedAt: new Date() },
   });
+  for (const j of stale) publishJob(j.id);
 }
 
 async function updateJob(jobId: string, data: Prisma.AIJobUpdateInput) {
   await db.aIJob.update({ where: { id: jobId }, data });
+  publishJob(jobId);
 }
 
 /** Run the full generation pipeline for a job. Never throws; records failures on the job. */
@@ -222,10 +225,6 @@ export async function runGeneration(jobId: string) {
     console.error("[generation]", jobId, e);
     // Sections saved before the failure stay in place; nothing already generated is lost.
     await updateJob(jobId, { status: "failed", errorMessage: message, finishedAt: new Date(), ...usage.columns() });
-    // Failed generations don't count against the monthly allowance; give back a purchased credit too.
-    if ((job.inputData as { usedCredit?: boolean })?.usedCredit) {
-      await db.subscription.update({ where: { organizationId: job.organizationId }, data: { credits: { increment: 1 } } });
-    }
   }
   await finishGeneration(jobId);
 }

@@ -44,9 +44,40 @@ export const DELIVERABLE_OPTIONS = [
   "Voiceover-only cut",
 ] as const;
 
+/** What a campaign promotes. Apps and websites are shown by their link, so they need no product photo. */
+export const PRODUCT_KINDS = ["product", "app", "website"] as const;
+export type ProductKind = (typeof PRODUCT_KINDS)[number];
+
+export const KIND_COPY: Record<ProductKind, { option: string; noun: string; name: string; link: string; linkPlaceholder: string; images: string }> = {
+  product: { option: "Physical product", noun: "product", name: "Product name", link: "Product page", linkPlaceholder: "https://", images: "Product photo" },
+  app: { option: "App", noun: "app", name: "App name", link: "App link", linkPlaceholder: "App Store, Google Play or your site", images: "App screenshot" },
+  website: { option: "Website", noun: "website", name: "Website name", link: "Website link", linkPlaceholder: "https://yoursite.com", images: "Website screenshot" },
+};
+
+export const isDigital = (kind: ProductKind) => kind !== "product";
+
+/** The link as viewers see it on the end card: store name for app stores, else a short address. "" when it isn't a web address. */
+export function shortLink(raw: string): string {
+  const text = raw.trim();
+  if (!text || /\s/.test(text)) return "";
+  let u: URL;
+  try {
+    u = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    return "";
+  }
+  if (!/^[^.]+(\.[^.]+)+$/.test(u.hostname)) return "";
+  if (u.hostname === "apps.apple.com") return "Get it on the App Store";
+  if (u.hostname === "play.google.com") return "Get it on Google Play";
+  const host = u.hostname.replace(/^www\./, "");
+  const full = host + u.pathname.replace(/\/+$/, "");
+  return full.length <= 36 ? full : host;
+}
+
 export type CampaignInput = {
   objectives: string[];
   product: {
+    kind: ProductKind;
     name: string;
     description: string;
     category: string;
@@ -54,7 +85,7 @@ export type CampaignInput = {
     price: string;
     benefits: string;
     usps: string;
-    images: string; // newline-separated URLs
+    images: string; // newline-separated URLs: product photos, or screenshots of an app or website
     limitations: string;
   };
   audience: {
@@ -88,7 +119,7 @@ export type CampaignInput = {
 export function emptyInput(): CampaignInput {
   return {
     objectives: [],
-    product: { name: "", description: "", category: "", website: "", price: "", benefits: "", usps: "", images: "", limitations: "" },
+    product: { kind: "product", name: "", description: "", category: "", website: "", price: "", benefits: "", usps: "", images: "", limitations: "" },
     audience: { ageRange: "", demographics: "", interests: "", personas: "", geography: "", problems: "", desiredBehavior: "" },
     config: {
       name: "",
@@ -123,9 +154,11 @@ export function normalizeInput(raw: unknown): CampaignInput {
     }
     return out;
   };
+  const product = pick(base.product, obj("product"));
+  if (!PRODUCT_KINDS.includes(product.kind)) product.kind = "product";
   return {
     objectives: strs(r.objectives),
-    product: pick(base.product, obj("product")),
+    product,
     audience: pick(base.audience, obj("audience")),
     config: pick(base.config, obj("config")),
     creative: pick(base.creative, obj("creative")),
@@ -136,8 +169,10 @@ export function normalizeInput(raw: unknown): CampaignInput {
 export function missingRequired(input: CampaignInput): string[] {
   const missing: string[] = [];
   if (input.objectives.length === 0) missing.push("At least one campaign objective");
-  if (!input.product.name.trim()) missing.push("Product name");
-  if (!input.product.description.trim()) missing.push("Product description");
+  const copy = KIND_COPY[input.product.kind];
+  if (!input.product.name.trim()) missing.push(copy.name);
+  if (!input.product.description.trim()) missing.push(`${copy.option === "Physical product" ? "Product" : copy.option} description`);
+  if (isDigital(input.product.kind) && !shortLink(input.product.website)) missing.push(copy.link);
   if (!input.audience.ageRange.trim() && !input.audience.demographics.trim() && !input.audience.personas.trim())
     missing.push("Audience (age range, demographics or personas)");
   if (!input.config.name.trim()) missing.push("Campaign name");

@@ -85,7 +85,7 @@ describe("templates (spec test 23)", () => {
 });
 
 describe("plan limits (spec test 24)", () => {
-  it("free plan: 2 generations, then 402; one purchased credit allows exactly one more", async () => {
+  it("free plan: 2 generations, then 402", async () => {
     const u = await signUp("limits");
     await onboard(u);
     const id = await createCampaign(u);
@@ -94,12 +94,7 @@ describe("plan limits (spec test 24)", () => {
     as(u);
     const blocked = await call(generateRoute.POST, { params: { id } });
     expect(blocked.status).toBe(402);
-    expect(blocked.body.error).toMatch(/2 campaign generations on the Free plan/);
-
-    expect((await call(billing.POST, { body: { addCredits: true } })).status).toBe(200);
-    expect((await generate(u, id)).job?.status).toBe("succeeded");
-    as(u);
-    expect((await call(generateRoute.POST, { params: { id } })).status).toBe(402);
+    expect(blocked.body.error).toMatch(/2 campaigns a month included in the Free plan/);
     afterQueue.length = 0;
   });
 

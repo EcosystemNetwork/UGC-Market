@@ -1,7 +1,6 @@
 import { db } from "@/lib/db";
 import { apiCtx, err, json } from "@/lib/http";
-import { STAGE_LABELS } from "@/lib/ai/pipeline";
-import { VIDEO_STAGE_LABELS } from "@/lib/video/pipeline";
+import { stageLabel } from "@/lib/job-stages";
 
 export async function GET(_req: Request, { params }: RouteContext<"/api/jobs/[id]">) {
   const ctx = await apiCtx();
@@ -13,7 +12,7 @@ export async function GET(_req: Request, { params }: RouteContext<"/api/jobs/[id
     id: job.id,
     status: job.status,
     stage: job.stage,
-    stageLabel: job.stage ? (job.jobType === "video" ? VIDEO_STAGE_LABELS : STAGE_LABELS)[job.stage] ?? job.stage : null,
+    stageLabel: stageLabel(job.jobType, job.stage),
     progress: job.progress,
     error: job.errorMessage,
     provider: job.provider,

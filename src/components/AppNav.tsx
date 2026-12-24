@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { UnreadBadge } from "./live";
 
 // 24px stroke icons (outline style). Paths only, so no icon dependency.
 const ICONS: Record<string, string> = {
@@ -90,11 +91,7 @@ export function AppNav({ unread = 0 }: { unread?: number }) {
               >
                 <Icon name={n.icon} />
                 {n.label}
-                {n.href === "/updates" && unread > 0 && (
-                  <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
-                    {unread > 99 ? "99+" : unread}<span className="sr-only"> unread</span>
-                  </span>
-                )}
+                {n.href === "/updates" && <UnreadBadge initial={unread} />}
                 {active && <span aria-hidden className="ml-auto hidden h-1.5 w-1.5 rounded-full bg-accent md:block" />}
               </Link>
             );

@@ -48,4 +48,11 @@ describe("video script composition", () => {
     expect(p).toContain("No subtitles");
     expect(p).not.toContain("Catchphrases");
   });
+
+  it("doesn't ask the video model to invent an app's screen or packaging", () => {
+    const p = buildClipPrompt({ look: "30s", voice: null, style: "realistic", styleLabel: "Realistic", line: "Hi", visual: "", showProduct: true, productName: "SplitEasy", kind: "app" });
+    expect(p).toContain("SplitEasy, an app");
+    expect(p).toContain("screen facing away");
+    expect(p).not.toContain("holds up a SplitEasy");
+  });
 });

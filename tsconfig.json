@@ -38,7 +38,6 @@
   ],
   "exclude": [
     "node_modules",
-    "forge",
     "tests",
     "vitest.config.mjs"
   ]

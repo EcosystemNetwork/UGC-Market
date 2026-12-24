@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { stillClip, toJpeg } from "./ffmpeg";
 import { publicMediaBase, publishFrame } from "./public-frames";
@@ -39,7 +40,15 @@ export interface VideoProvider {
   frameCents?: number;
 }
 
-export class VideoProviderError extends Error {}
+export class VideoProviderError extends Error {
+  /** Trying again can't help (bad key, no credit), so the whole render should stop. */
+  fatal = false;
+}
+function fatal(message: string) {
+  const e = new VideoProviderError(message);
+  e.fatal = true;
+  return e;
+}
 
 // ---------------------------------------------------------------- Pollo
 
@@ -87,8 +96,8 @@ export class PolloProvider implements VideoProvider {
       code = e.errorCode ?? "";
       message = e.message ?? message;
     } catch {}
-    if (res.status === 401) throw new VideoProviderError("Pollo rejected the API key. Check POLLO_API_KEY.");
-    if (code === "CREDITS_INSUFFICIENT") throw new VideoProviderError("The Pollo account is out of credits. Top up at api.pollo.ai/billing and retry.");
+    if (res.status === 401) throw fatal("Pollo rejected the API key. Check POLLO_API_KEY.");
+    if (code === "CREDITS_INSUFFICIENT") throw fatal("The Pollo account is out of credits. Top up at api.pollo.ai/billing and retry.");
     if (code === "MODERATION_REJECTED" || code === "RATE_LIMIT_MODERATION") throw new VideoProviderError("Pollo's safety filter blocked this content. Edit the prompt and retry.");
     const text = `Pollo error ${res.status}${code ? ` ${code}` : ""}: ${message}`;
     throw res.status === 429 || res.status >= 500 ? new PolloTransientError(text) : new VideoProviderError(text);
@@ -149,6 +158,130 @@ export class PolloProvider implements VideoProvider {
   }
 }
 
+// ---------------------------------------------------------------- Hedra
+
+const HEDRA_API = "https://api.hedra.com/v3";
+const HEDRA_MODEL = process.env.HEDRA_VIDEO_MODEL || "veo-31";
+// "standard" costs 40 cents a second, more than a finished second sells for (lib/pricing.ts).
+const HEDRA_QUALITY = process.env.HEDRA_VIDEO_QUALITY || "fast";
+const HEDRA_RESOLUTION = process.env.HEDRA_VIDEO_RESOLUTION || "720p";
+const HEDRA_FRAME_MODEL = process.env.HEDRA_FRAME_MODEL || "nano-banana";
+
+type HedraError = { code?: string; message?: string };
+type HedraJob = {
+  status: "IN_QUEUE" | "IN_PROGRESS" | "COMPLETED" | "FAILED";
+  outputs?: { status?: string; url?: string | null; error?: HedraError | null }[];
+  error?: HedraError | null;
+  cost?: number | null;
+  currency?: string | null;
+};
+
+/** A failure that may clear by itself, so the same request can be sent again. */
+class HedraTransientError extends VideoProviderError {}
+
+/**
+ * Hedra API v3 (https://www.hedra.com/docs). Upload the images, submit a job, then poll it. Frames are
+ * uploaded directly, so unlike Pollo this also works from localhost.
+ */
+export class HedraProvider implements VideoProvider {
+  id = `hedra:${HEDRA_MODEL}`;
+  label = `Hedra ${HEDRA_MODEL}`;
+  centsPerSecond = Number(process.env.HEDRA_VIDEO_CENTS_PER_SECOND || 14.29);
+  frameCents = Number(process.env.HEDRA_FRAME_CENTS || 4);
+  speaks = true;
+  constructor(private key: string, private pollMs = POLL_MS) {}
+
+  private async call<T>(path: string, init?: RequestInit): Promise<T> {
+    let res: Response;
+    let body: string;
+    try {
+      res = await fetch(`${HEDRA_API}/${path}`, { ...init, headers: { Authorization: `Key ${this.key}`, ...init?.headers }, signal: AbortSignal.timeout(60_000) });
+      body = await res.text();
+    } catch (e) {
+      throw new HedraTransientError(`Couldn't reach Hedra: ${(e as Error).message}`);
+    }
+    if (res.ok) return JSON.parse(body) as T;
+    let error: HedraError = {};
+    try {
+      error = (JSON.parse(body) as { error?: HedraError }).error ?? {};
+    } catch {}
+    if (res.status === 401) throw fatal("Hedra rejected the API key. Check HEDRA_API_KEY.");
+    if (res.status === 402) throw fatal("The Hedra API wallet is out of funds. Add funds at hedra.com/develop/billing and retry.");
+    if (res.status === 403) throw fatal(`Hedra refused this key: ${error.message ?? "missing permission"}`);
+    if (error.code === "MODERATION_FAILED") throw new VideoProviderError("Hedra's safety filter blocked this content. Edit the prompt and retry.");
+    const text = `Hedra error ${res.status}: ${error.message ?? body.slice(0, 300)}`;
+    throw res.status === 429 || res.status >= 500 ? new HedraTransientError(text) : new VideoProviderError(text);
+  }
+
+  /** Repeat a request while the failure looks temporary. */
+  private async retry<T>(fn: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (!(e instanceof HedraTransientError) || attempt === 4) throw e;
+        await new Promise((r) => setTimeout(r, this.pollMs * attempt));
+      }
+    }
+  }
+
+  private async upload(file: string) {
+    const form = new FormData();
+    form.append("file", new Blob([await readFile(file)]), "frame.jpg");
+    const { url } = await this.retry(() => this.call<{ url: string }>("files", { method: "POST", body: form }));
+    return { source: "url", url };
+  }
+
+  /** Submit a job, wait for it, save the result and return what it cost in US cents. */
+  private async run(model: string, input: Record<string, unknown>, outPath: string, what: string): Promise<number | undefined> {
+    // The key makes a repeated submit return the first job instead of starting, and charging for, another.
+    const body = JSON.stringify({ input, idempotency_key: randomUUID() });
+    const { job_id } = await this.retry(() => this.call<{ job_id: string }>(`models/${model}`, { method: "POST", headers: { "Content-Type": "application/json" }, body }));
+    const deadline = Date.now() + CLIP_TIMEOUT_MS;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, this.pollMs));
+      if (Date.now() > deadline) throw new VideoProviderError(`The ${what} took longer than 12 minutes. Try again.`);
+      let job: HedraJob;
+      try {
+        job = await this.call<HedraJob>(`jobs/${encodeURIComponent(job_id)}`);
+      } catch (e) {
+        if (e instanceof HedraTransientError) continue; // the job is already running, so keep asking
+        throw e;
+      }
+      if (job.status !== "COMPLETED" && job.status !== "FAILED") continue;
+      const output = job.outputs?.[0];
+      const error = job.error ?? output?.error;
+      if (job.status === "FAILED" || error) throw new VideoProviderError(`The ${what} model failed: ${error?.message || "no reason given"}`);
+      await saveMedia(output?.url ?? undefined, outPath, what); // output links expire
+      return typeof job.cost === "number" && (job.currency ?? "USD") === "USD" ? job.cost * 100 : undefined;
+    }
+  }
+
+  async renderClip(req: ClipRequest) {
+    return this.run(
+      HEDRA_MODEL,
+      {
+        prompt: req.prompt,
+        start_image: await this.upload(req.imagePath),
+        aspect_ratio: "9:16",
+        duration_ms: req.seconds * 1000,
+        resolution: HEDRA_RESOLUTION,
+        quality: HEDRA_QUALITY,
+        generate_audio: true,
+      },
+      req.outPath,
+      "video clip",
+    );
+  }
+
+  async composeFrame(req: FrameRequest) {
+    const product = `${req.outPath}.product.jpg`;
+    await toJpeg(req.productPath, product);
+    const images = [await this.upload(req.personaPath), await this.upload(product)];
+    return this.run(HEDRA_FRAME_MODEL, { prompt: req.prompt, images, aspect_ratio: "9:16", resolution: "1K" }, req.outPath, "product frame");
+  }
+}
+
 /** Provider media URLs expire, so keep our own copy. */
 async function saveMedia(url: string | undefined, outPath: string, what: string) {
   if (!url) throw new VideoProviderError(`The ${what} model returned nothing. It may have been blocked by the model's safety filter; edit the prompt and retry.`);
@@ -188,8 +321,8 @@ class FalProvider implements VideoProvider {
   private async call<T>(url: string, init?: RequestInit): Promise<T> {
     const res = await fetch(url, { ...init, headers: { Authorization: `Key ${this.key}`, "Content-Type": "application/json", ...init?.headers } });
     const body = await res.text();
-    if (res.status === 401 || res.status === 403) throw new VideoProviderError("fal.ai rejected the API key. Check FAL_KEY.");
-    if (res.status === 402) throw new VideoProviderError("fal.ai account is out of credit. Top up at fal.ai and retry.");
+    if (res.status === 401 || res.status === 403) throw fatal("fal.ai rejected the API key. Check FAL_KEY.");
+    if (res.status === 402) throw fatal("fal.ai account is out of credit. Top up at fal.ai and retry.");
     if (!res.ok) throw new VideoProviderError(`fal.ai error ${res.status}: ${body.slice(0, 300)}`);
     return JSON.parse(body) as T;
   }
@@ -287,6 +420,9 @@ export function getVideoProvider(): VideoProvider {
     if (!process.env.FAL_KEY) throw new VideoProviderError("VIDEO_PROVIDER=fal but FAL_KEY is not set.");
     return new FalProvider(process.env.FAL_KEY);
   }
+  const hedra = process.env.HEDRA_API_KEY;
+  if (forced === "hedra" && !hedra) throw new VideoProviderError("VIDEO_PROVIDER=hedra but HEDRA_API_KEY is not set.");
+  if (hedra && forced !== "pollo") return new HedraProvider(hedra);
   const key = process.env.POLLO_API_KEY;
   if (!key) {
     if (forced === "pollo") throw new VideoProviderError("VIDEO_PROVIDER=pollo but POLLO_API_KEY is not set.");

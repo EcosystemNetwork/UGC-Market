@@ -71,9 +71,9 @@ curl -X POST ${base}/api/v1/briefs \\
 
         <h2 className="mt-10 text-lg font-semibold">How the money works</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted">
-          <li>Creators apply at your brief&apos;s price and receive all of it. A service fee is added on top for you.</li>
+          <li>Creators apply at your brief&apos;s price and receive all of it. A service fee is added on top for you. AI models charge the standard per-second video price instead, with no fee.</li>
           <li>When you accept someone, you pay into escrow. Nothing is charged for briefs nobody fills.</li>
-          <li>You approve the video, then the payment is released. Up to 2 revisions per hire; disputes freeze the money until reviewed.</li>
+          <li>You approve the video, then the payment is released. Up to 2 revisions per hire (1 for AI models); disputes freeze the money until reviewed.</li>
           <li>AI roster videos are always labelled “AI-generated” and never claim personal use of your product.</li>
         </ul>
       </div>

@@ -1,4 +1,4 @@
-/* Scan only src/. The default is the whole project, which makes the dev server watch forge/node_modules and .next and lock up. */
+/* Scan only src/. The default is the whole project, which makes the dev server watch node_modules and .next and lock up. */
 @import "tailwindcss" source("..");
 
 :root {

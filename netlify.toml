@@ -1,0 +1,16 @@
+# ugcmarket.netlify.app is the public address; the app itself runs on Railway (see Dockerfile), because it needs
+# ffmpeg, a persistent disk and renders that take minutes, none of which Netlify functions provide.
+# Netlify doesn't build the app. Every request, including /api and uploads, is passed to Railway.
+# To ship app changes, deploy Railway: a push to GitHub only redeploys this proxy.
+[build]
+  command = "echo 'Proxy only: the app is built and served by Railway'"
+  publish = "netlify"
+
+[build.environment]
+  NETLIFY_NEXT_PLUGIN_SKIP = "true"
+
+[[redirects]]
+  from = "/*"
+  to = "https://ugc-market-app-production.up.railway.app/:splat"
+  status = 200
+  force = true

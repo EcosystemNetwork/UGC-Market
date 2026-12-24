@@ -12,7 +12,7 @@ import { VideosPanel, type PresenterOption } from "@/components/VideosPanel";
 import { CastingPanel, type CastingPick, type ShortlistEntry } from "@/components/CastingPanel";
 import { MODEL_STYLE_KEYS, jsonStrings, recommendModels, styleLabel } from "@/lib/models";
 import { getUsage } from "@/lib/plans";
-import { finalsAvailable, getVideoProvider, videoProviderLabel } from "@/lib/video/provider";
+import { finalsAvailable, videoProviderLabel } from "@/lib/video/provider";
 import { toVideo } from "@/lib/video/view";
 import { getVoiceEngine } from "@/lib/voice/elevenlabs";
 import { availablePresets } from "@/lib/voice/presets";
@@ -112,11 +112,6 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
     .map((m) => ({ id: m.id, name: m.name, niches: jsonStrings(m.niches), styles: styleOpts(m) }))
     .filter((m) => m.styles.length > 0)
     .sort((a, b) => (rank.get(a.id) ?? 10000) - (rank.get(b.id) ?? 10000)); // stable sort keeps roster order for the rest
-  let centsPerSecond = 0;
-  try {
-    centsPerSecond = getVideoProvider().centsPerSecond;
-  } catch {}
-
   return (
     <div className="px-6 py-8">
       <Link href="/campaigns" className="no-print text-sm text-muted hover:text-ink">← Campaigns</Link>
@@ -163,8 +158,7 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
           initial={videoJobs.map(toVideo)}
           readOnly={!canEdit(ctx)}
           providerLabel={videoProviderLabel()}
-          centsPerSecond={centsPerSecond}
-          videosLeft={usage.videosLeft}
+          secondsLeft={usage.secondsLeft}
           finals={finalsAvailable()}
           voices={getVoiceEngine() ? availablePresets().map((p) => ({ key: p.key, label: p.label, summary: p.summary, sampleUrl: p.sampleUrl })) : []}
         />

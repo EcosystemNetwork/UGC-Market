@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { getProvider } from "@/lib/ai/provider";
 
-/** Fields of a paid brief, extracted from a free-form document (Confluence page, Jira issue, spec). */
+/** Fields of a paid brief, extracted from a free-form document (product spec, launch plan, campaign page). */
 export const DocumentBrief = z.object({
   title: z.string().min(1).max(120),
   product: z.string().min(1).max(120),

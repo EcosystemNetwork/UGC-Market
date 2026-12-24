@@ -10,14 +10,17 @@ export function TemplateGallery({
   selected,
   onSelect,
   compact = false,
+  templates = VIDEO_TEMPLATES,
 }: {
   selected?: string;
   onSelect: (t: VideoTemplate) => void;
   /** Smaller cards for the Studio's side-by-side layout. */
   compact?: boolean;
+  /** Templates to offer. Default: all of them. */
+  templates?: VideoTemplate[];
 }) {
   const [cat, setCat] = useState<string>("All");
-  const list = cat === "All" ? VIDEO_TEMPLATES : VIDEO_TEMPLATES.filter((t) => t.category === cat);
+  const list = cat === "All" ? templates : templates.filter((t) => t.category === cat);
   return (
     <div>
       <div role="tablist" aria-label="Template categories" className="flex flex-wrap gap-1.5">

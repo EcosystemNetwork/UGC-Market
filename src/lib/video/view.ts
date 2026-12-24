@@ -1,4 +1,5 @@
-import { VIDEO_STAGE_LABELS, type VideoInput, type VideoOutput } from "./pipeline";
+import { stageLabel } from "../job-stages";
+import type { VideoInput, VideoOutput } from "./pipeline";
 import { findTemplate } from "./templates";
 
 /** The shape the Videos panel receives for each render. */
@@ -10,7 +11,7 @@ export function toVideo(j: { id: string; status: string; stage: string | null; p
   return {
     id: j.id,
     status: j.status,
-    stageLabel: j.stage ? VIDEO_STAGE_LABELS[j.stage] ?? j.stage : null,
+    stageLabel: stageLabel("video", j.stage),
     progress: j.progress,
     error: j.errorMessage,
     createdAt: j.createdAt.toISOString(),
@@ -27,7 +28,9 @@ export function toVideo(j: { id: string; status: string; stage: string | null; p
     voice: o.voice ?? null,
     voiceNote: o.voiceNote ?? null,
     seconds: o.seconds ?? null,
-    estimatedCents: o.estimatedCents ?? null,
+    /** Seconds charged to the plan or balance; null for previews and paid hires. */
+    chargedSeconds: j.status === "succeeded" && i.charge ? i.charge.plan + i.charge.purchased : null,
+    clipNote: o.clipNote ?? null,
     adapted: o.adapted ?? null,
     url: j.status === "succeeded" && o.file ? `/api/videos/${j.id}` : null,
   };

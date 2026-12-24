@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "./api";
 import { AreaField, ChipGroup, TextField } from "./Field";
+import { MAX_AI_REVISIONS, MAX_REVISIONS } from "@/lib/marketplace/fees";
+import { AI_HIRE_CENTS, AI_HIRE_SECONDS, dollars } from "@/lib/pricing";
 import type { ApplicationView, BrandBriefView } from "@/lib/marketplace/views";
 
 const PLATFORM_OPTIONS = ["TikTok", "Instagram Reels", "YouTube Shorts", "YouTube", "Facebook", "Pinterest", "X", "LinkedIn"] as const;
@@ -118,7 +120,7 @@ export function BriefPanel({
       </div>
       <p className="mt-1 text-sm text-muted">
         Post this campaign for creators. Real creators and openly-AI roster models apply at your price; you pay into escrow when you accept
-        someone, and the money is released when you approve their video. Creators get the full price; a {brief?.feePercent ?? feePercent}% service fee is added on top.
+        someone, and the money is released when you approve their video. Creators get the full price; a {brief?.feePercent ?? feePercent}% service fee is added on top. AI models cost {dollars(AI_HIRE_CENTS)} for a {AI_HIRE_SECONDS}-second video with one revision, or your price if it&apos;s lower, with no fee.
         <span className="ml-1 text-xs">({paymentsLabel})</span>
       </p>
 
@@ -275,7 +277,7 @@ function Hire({
           <Who a={a} />
           <p className="mt-1">
             <span className="font-medium">{a.hireLabel}</span>
-            <span className="text-muted"> · {usd(a.amountCents)} to {a.kind === "ai" ? "UGC Market" : "creator"} + {usd(a.feeCents)} fee</span>
+            <span className="text-muted"> · {usd(a.amountCents)} to {a.kind === "ai" ? "UGC Market" : "creator"}{a.feeCents ? ` + ${usd(a.feeCents)} fee` : ""}</span>
             {a.revisions > 0 && <span className="text-muted"> · {a.revisions} revision{a.revisions > 1 ? "s" : ""}</span>}
           </p>
           {a.disputeReason && <p className="mt-1 text-bad">Dispute: {a.disputeReason}</p>}
@@ -362,7 +364,7 @@ function Hire({
                     Approve and release payment
                   </button>
                 )}
-                <button className="btn btn-sm" disabled={b || feedback.trim().length < 10 || a.revisions >= 2} onClick={() => run(a.id, post({ action: "revision", feedback }), "Sent back for a revision.")}>
+                <button className="btn btn-sm" disabled={b || feedback.trim().length < 10 || a.revisions >= (a.kind === "ai" ? MAX_AI_REVISIONS : MAX_REVISIONS)} onClick={() => run(a.id, post({ action: "revision", feedback }), "Sent back for a revision.")}>
                   Request revision
                 </button>
                 <button className="btn btn-ghost btn-sm" disabled={b || feedback.trim().length < 10} onClick={() => confirm("Open a dispute? Payment stays in escrow until the UGC Market team reviews it.") && run(a.id, post({ action: "dispute", reason: feedback }))}>

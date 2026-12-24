@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AdaptedScriptSchema, MAX_WORDS_PER_SHOT, wordCount } from "@/lib/video/compose";
-import { FREESTYLE_KEY, TEMPLATE_CATEGORIES, VIDEO_TEMPLATES, findTemplate, mockFromTemplate, templateArt, templateBrief } from "@/lib/video/templates";
+import { FREESTYLE_KEY, TEMPLATE_CATEGORIES, VIDEO_TEMPLATES, findTemplate, mockFromTemplate, templateArt, templateBrief, templatesFor } from "@/lib/video/templates";
 
 const ctx = {
   product: "GlowDrop Serum",
@@ -58,5 +58,20 @@ describe("video templates", () => {
     expect(brief.indexOf("1. Tease")).toBeLessThan(brief.indexOf("2. Opening"));
     expect(brief).toContain("Make the leak-proof lid the reveal.");
     expect(templateBrief(t, "  ")).toContain("(none: use the campaign details)");
+  });
+
+  it("for apps and websites, leaves out object-only templates and never has the presenter hold a product", () => {
+    expect(templatesFor("product")).toHaveLength(VIDEO_TEMPLATES.length);
+    const keys = templatesFor("app").map((t) => t.key);
+    expect(keys).toContain("talking-head");
+    for (const k of ["unboxing", "asmr", "gift-guide"]) expect(keys).not.toContain(k);
+    for (const t of templatesFor("website")) {
+      const s = mockFromTemplate(t, { ...ctx, product: "SplitEasy", cta: "", kind: "website" }, "");
+      expect(s.cta).toBe("Try SplitEasy today");
+      for (const shot of s.shots) {
+        expect(`${shot.line} ${shot.onScreenText}`, t.key).not.toMatch(/[{}]|small amount|work it in/);
+        if (shot.showProduct) expect(shot.visual, t.key).toContain("Holds a phone");
+      }
+    }
   });
 });

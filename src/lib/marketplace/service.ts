@@ -7,7 +7,8 @@ import { normalizeInput, PLATFORMS } from "@/lib/campaign-schema";
 import { bookabilityProblems, jsonStrings, MODEL_STYLE_KEYS, recommendModels } from "@/lib/models";
 import { runVideoRender, type VideoInput } from "@/lib/video/pipeline";
 import { currentSections } from "@/lib/sections";
-import { feeBps, feeFor, MAX_PRICE_CENTS, MAX_REVISIONS, MAX_SLOTS, MIN_PRICE_CENTS, OPEN_TO, parseUsd, usd, type OpenTo } from "./fees";
+import { feeBps, feeFor, MAX_PRICE_CENTS, MAX_AI_REVISIONS, MAX_REVISIONS, MAX_SLOTS, MIN_PRICE_CENTS, OPEN_TO, parseUsd, usd, type OpenTo } from "./fees";
+import { AI_HIRE_CENTS, AI_HIRE_SECONDS } from "../pricing";
 import * as stripe from "./stripe";
 import { finalsAvailable } from "@/lib/video/provider";
 import { notifyAdmins, notifyCreator, notifyOrg } from "@/lib/notify";
@@ -236,8 +237,8 @@ export async function autoApplyRoster(briefId: string) {
 const SHORTLIST_PITCH = "Shortlisted by your team";
 
 /** Put a roster model's application in. An existing one is only revived from the statuses in `revive`. */
-async function applyModel(b: { id: string; priceCents: number; feeBps: number }, modelId: string, style: string, pitch: string, revive: string[]) {
-  const data = { pitch: pitch.slice(0, 500), amountCents: b.priceCents, feeCents: feeFor(b.priceCents, b.feeBps) };
+async function applyModel(b: { id: string; priceCents: number }, modelId: string, style: string, pitch: string, revive: string[]) {
+  const data = { pitch: pitch.slice(0, 500), amountCents: Math.min(b.priceCents, AI_HIRE_CENTS), feeCents: 0 };
   await db.application.upsert({
     where: { briefId_modelId_style: { briefId: b.id, modelId, style } },
     create: { briefId: b.id, kind: "ai", modelId, style, ...data },
@@ -538,7 +539,8 @@ export async function reviewSubmission(
   const text = typeof feedback === "string" ? feedback.trim().slice(0, 2000) : "";
 
   if (decision === "revision") {
-    if (app.revisions >= MAX_REVISIONS) return fail(`This hire has used its ${MAX_REVISIONS} revisions. Approve it or open a dispute.`, 409);
+    const max = app.kind === "ai" ? MAX_AI_REVISIONS : MAX_REVISIONS;
+    if (app.revisions >= max) return fail(`This hire has used its ${max} revision${max === 1 ? "" : "s"}. Approve it or open a dispute.`, 409);
     if (text.length < 10) return fail("Tell the creator what to change.");
     const { count } = await db.application.updateMany({
       where: { id: app.id, hireStatus: "submitted" },
@@ -758,7 +760,7 @@ export async function produceAiVideo(actor: Actor, applicationId: string, script
     const prev = await db.aIJob.findUnique({ where: { id: app.videoJobId } });
     if (prev && (prev.status === "queued" || prev.status === "running")) return fail("This video is already rendering.", 409);
   }
-  const input: VideoInput = { scriptIndex: i, modelId: app.modelId, style: app.style, billing: "marketplace" };
+  const input: VideoInput = { scriptIndex: i, modelId: app.modelId, style: app.style, billing: "marketplace", seconds: AI_HIRE_SECONDS };
   const job = await db.aIJob.create({
     data: { organizationId: actor.orgId, campaignId: app.brief.campaignId, jobType: "video", inputData: { ...input, applicationId: app.id } as Prisma.InputJsonValue, outputData: {} },
   });

@@ -1,4 +1,4 @@
-import type { CampaignInput } from "../campaign-schema";
+import { isDigital, type CampaignInput } from "../campaign-schema";
 
 export type BrandContext = {
   name: string;
@@ -47,6 +47,9 @@ export function describeInput(input: CampaignInput, brand: BrandContext): string
     input.objectives.join(", ") || "(not set)",
     "",
     "## Product",
+    isDigital(input.product.kind)
+      ? `Type: ${input.product.kind === "app" ? "an app" : "a website"}. It is digital: there is nothing physical to hold, unbox, ship or gift. Show it being used on a phone${input.product.kind === "website" ? " or laptop" : ""}, and send viewers to its link. Never describe screens or features that aren't listed here.`
+      : null,
     lines("Name", input.product.name),
     lines("Description", input.product.description),
     lines("Category", input.product.category),

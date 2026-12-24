@@ -123,4 +123,33 @@ describe("Studio: campaign → influencer → product upload → template prompt
     expect(del.body.images).not.toContain(ref);
     expect(existsSync(path.join(tmp, "uploads", u.orgId, file))).toBe(false);
   });
+
+  it("renders a website video from its link, with no product image", async () => {
+    const u = await signUp("studio-site");
+    await onboard(u);
+    as(u);
+    const id = (await call(campaignsRoute.POST, { body: { mode: "studio" } })).body.id as string;
+    const input = completeInput((d) => Object.assign(d.product, { kind: "website", name: "SplitEasy", description: "A site that splits shared bills.", images: "", website: "" }));
+    const save = () => call(campaignRoute.PATCH, { method: "PATCH", params: { id }, body: { input } });
+    await save();
+    const m = await presenter();
+    const render = (templateKey: string) => call(videosRoute.POST, { params: { id }, body: { modelId: m.id, style: "realistic", templateKey } });
+
+    const noLink = await render("talking-head");
+    expect(noLink.status).toBe(400);
+    expect(noLink.body.error).toContain("website link");
+    input.product.website = "https://www.spliteasy.com/";
+    await save();
+    expect((await render("unboxing")).status).toBe(400);
+
+    const start = await render("talking-head");
+    expect(start.status, start.text).toBe(200);
+    await flushJobs();
+    const job = await db.aIJob.findUniqueOrThrow({ where: { id: start.body.jobId } });
+    expect(job.errorMessage).toBeNull();
+    expect(job.status).toBe("succeeded");
+    const file = path.join(tmp, "videos", u.orgId, `${job.id}.mp4`);
+    expect(existsSync(file)).toBe(true);
+    if (process.env.KEEP_FRAME) execFileSync("ffmpeg", ["-y", "-v", "error", "-sseof", "-1", "-i", file, "-frames:v", "1", process.env.KEEP_FRAME]);
+  });
 });

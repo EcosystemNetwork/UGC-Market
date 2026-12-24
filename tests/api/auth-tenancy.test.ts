@@ -2,6 +2,7 @@ import { describe, expect, it, beforeAll } from "vitest";
 import { db } from "@/lib/db";
 import * as signup from "@/app/api/auth/signup/route";
 import * as signin from "@/app/api/auth/signin/route";
+import * as signout from "@/app/api/auth/signout/route";
 import * as campaigns from "@/app/api/campaigns/route";
 import * as campaign from "@/app/api/campaigns/[id]/route";
 import * as generateRoute from "@/app/api/campaigns/[id]/generate/route";
@@ -25,6 +26,14 @@ describe("sign-up and sign-in (spec test 1)", () => {
     expect(user.memberships[0].permissions).toBe("owner");
     const sub = await db.subscription.findUniqueOrThrow({ where: { organizationId: u.orgId } });
     expect(sub.plan).toBe("free");
+  });
+
+  it("signs out to the site's own home page, whatever address the server is bound to", async () => {
+    as(await signUp("leaver"));
+    const res = await call(signout.POST);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/");
+    expect(cookieJar.size).toBe(0);
   });
 
   it("sends new accounts to onboarding", async () => {

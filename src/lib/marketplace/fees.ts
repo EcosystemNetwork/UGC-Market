@@ -1,6 +1,7 @@
 /**
  * Marketplace money rules. All amounts are integer US cents.
  * The brand pays the creator's price plus a platform fee on top; the creator receives the full price.
+ * AI models are ours, so they cost the normal per-second video price (never more than the brief offers) with no fee.
  */
 
 /** Default platform fee: 18%, charged to the brand. Override with MARKETPLACE_FEE_BPS (basis points). */
@@ -20,6 +21,8 @@ export const MIN_PRICE_CENTS = 1_000; // $10 per creator
 export const MAX_PRICE_CENTS = 1_000_000; // $10,000 per creator
 export const MAX_SLOTS = 200;
 export const MAX_REVISIONS = 2;
+/** Each revision of an AI hire is a full new render, so its per-second price covers one. */
+export const MAX_AI_REVISIONS = 1;
 
 /** Days a brand has to review a delivered video before it's approved automatically (MARKETPLACE_REVIEW_DAYS). */
 export function reviewDays(): number {

@@ -63,7 +63,7 @@ describe("roster models applying to briefs", () => {
     await t.brief("publish");
     await t.shortlist(m.id);
     const [app] = await t.apps(m.id);
-    expect(app).toMatchObject({ kind: "ai", status: "applied", amountCents: 9000 });
+    expect(app).toMatchObject({ kind: "ai", status: "applied", amountCents: 1050 });
     expect((await t.decide(app.id, "reject")).status).toBe(200);
     await t.shortlist(m.id);
     expect((await t.apps(m.id)).map((a) => a.status)).toEqual(["applied"]);
