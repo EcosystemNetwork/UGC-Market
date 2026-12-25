@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/auth";
+import { convexUrl } from "@/lib/convex-auth";
 import { db } from "@/lib/db";
-import { getUsage } from "@/lib/plans";
+import { formatSeconds, getUsage } from "@/lib/plans";
 import { AppNav } from "@/components/AppNav";
+import { LiveActivity, LiveProvider } from "@/components/live";
 import { BrandMark } from "@/components/marketing/SiteHeader";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -10,9 +12,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const usage = await getUsage(ctx.org.id).catch(() => null);
   const unread = await db.notification.count({ where: { userId: ctx.user.id, readAt: null } }).catch(() => 0);
   const initials = (ctx.user.name || ctx.user.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
-  const videoPct = usage ? Math.min(100, Math.round((usage.videos / Math.max(1, usage.limits.videosPerMonth)) * 100)) : 0;
+  const videoPct = usage ? Math.min(100, Math.round((usage.planSeconds / Math.max(1, usage.limits.secondsPerMonth)) * 100)) : 0;
 
   return (
+    <LiveProvider url={convexUrl()}>
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="no-print bg-night text-white md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0">
         <div className="flex h-full flex-col gap-6 p-4 md:overflow-y-auto">
@@ -29,6 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <AppNav unread={unread} />
 
           <div className="mt-auto hidden space-y-3 md:block">
+            <LiveActivity />
             {usage && (
               <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5">
                 <div className="flex items-center justify-between text-xs">
@@ -36,15 +40,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                   <Link href="/billing" className="text-accent hover:underline">{usage.plan === "agency" ? "Manage" : "Upgrade"}</Link>
                 </div>
                 <div className="mt-3 flex justify-between text-xs text-white/55">
-                  <span>Finished videos</span>
+                  <span>Finished video</span>
                   <span>
-                    {usage.videosLeft} left{usage.videoCredits ? ` · ${usage.videoCredits} credit${usage.videoCredits === 1 ? "" : "s"}` : ""}
+                    {formatSeconds(usage.secondsLeft)} left
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Included videos used this month" aria-valuenow={videoPct} aria-valuemin={0} aria-valuemax={100}>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Included video seconds used this month" aria-valuenow={videoPct} aria-valuemin={0} aria-valuemax={100}>
                   <div className="h-full rounded-full bg-accent" style={{ width: `${videoPct}%` }} />
                 </div>
-                <p className="mt-2 text-xs text-white/55">{usage.generationsLeft} campaign generation{usage.generationsLeft === 1 ? "" : "s"} left</p>
               </div>
             )}
             <div className="flex items-center gap-3 rounded-xl px-1.5 py-1">
@@ -66,5 +69,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </aside>
       <main id="main" className="min-w-0 flex-1">{children}</main>
     </div>
+    </LiveProvider>
   );
 }

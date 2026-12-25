@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ProductKind } from "../campaign-schema";
 
 /**
  * Pure helpers for turning a campaign script into video shots.
@@ -27,7 +28,7 @@ export const AdaptedScriptSchema = z.object({
       }),
     )
     .min(1)
-    .max(8),
+    .max(16),
   cta: z.string(), // end-card call to action
   changes: z.array(z.string()), // what was changed for compliance, shown to the brand
 });
@@ -50,6 +51,29 @@ export function wordCount(s: string): number {
 export function pickClipSeconds(line: string): ClipSeconds {
   const need = wordCount(line) / 2.6 + 1;
   return CLIP_SECONDS.find((s) => s >= need) ?? 8;
+}
+
+type Shot = AdaptedScript["shots"][number];
+
+/** Finished seconds one shot takes. */
+export const shotSeconds = (s: Pick<Shot, "line">) => pickClipSeconds(s.line);
+
+/** How many shots to write for a video of this length: most lines fill 8 seconds, hooks are shorter. */
+export function shotsFor(seconds: number): number {
+  return Math.max(1, Math.ceil(seconds / 7.5));
+}
+
+/** Drop shots until the video fits in `seconds`. The opening hook and the closing line stay. */
+export function fitShots(a: AdaptedScript, seconds: number): AdaptedScript {
+  const shots = [...a.shots];
+  let total = shots.reduce((sum, s) => sum + shotSeconds(s), 0);
+  let dropped = 0;
+  while (total > seconds && shots.length > 1) {
+    const [cut] = shots.splice(shots.length > 2 ? shots.length - 2 : 1, 1);
+    total -= shotSeconds(cut);
+    dropped++;
+  }
+  return dropped ? { ...a, shots, changes: [...a.changes, `Left out ${dropped} shot${dropped === 1 ? "" : "s"} to fit the length you picked.`] } : a;
 }
 
 /** Bracketed placeholders like "[your honest experience]" left for a human creator to fill. */
@@ -167,7 +191,7 @@ function factLines(p: ProductFacts): string[] {
  * with a line built from the brand's own product facts, or dropped if there is none left.
  * Every change is listed for the brand.
  */
-export function enforcePresenterRules(a: AdaptedScript, product: ProductFacts, maxShots: number): AdaptedScript {
+export function enforcePresenterRules(a: AdaptedScript, product: ProductFacts): AdaptedScript {
   const facts = [product.name, product.benefits, product.description].join("\n");
   const spare = factLines(product).filter((l) => claimIssues(l, facts).length === 0);
   const changes = [...a.changes];
@@ -184,20 +208,18 @@ export function enforcePresenterRules(a: AdaptedScript, product: ProductFacts, m
     if (wordCount(line) > MAX_WORDS_PER_SHOT) line = truncateWords(line, MAX_WORDS_PER_SHOT);
     if (line) shots.push({ ...shot, line, onScreenText: claimIssues(shot.onScreenText, facts).length ? "" : shot.onScreenText });
   });
-  if (shots.length > maxShots) changes.push(`Kept the first ${maxShots} of ${shots.length} shots.`);
-  const kept = shots.slice(0, maxShots);
-  if (!kept.length) kept.push({ line: truncateWords(`Meet ${product.name.trim() || "this"}.`, MAX_WORDS_PER_SHOT), onScreenText: "", visual: "", showProduct: true });
+  if (!shots.length) shots.push({ line: truncateWords(`Meet ${product.name.trim() || "this"}.`, MAX_WORDS_PER_SHOT), onScreenText: "", visual: "", showProduct: true });
   const cta = claimIssues(a.cta, facts).length ? "Learn more at the link" : a.cta;
   if (cta !== a.cta) changes.push("End card: replaced a call to action that made a claim.");
-  return { shots: kept, cta, changes };
+  return { shots, cta, changes };
 }
 
 export const ADAPT_SYSTEM = `You adapt UGC ad scripts so an openly AI-generated presenter can deliver them. Rules:
 - The presenter is an AI character, not a customer. It must never claim personal use, personal results, feelings about using the product, or a life story ("I've been using this", "my skin cleared up", "changed my life"). Rewrite such lines as presenter framing ("Here's what it does", "People reach for this when…").
 - Never invent a testimonial, statistic, review, award or result. Only state product facts given in the brief. Drop any claim marked as a risk.
 - Remove every bracketed placeholder by rewriting the line, not by guessing what a creator would say.
-- One shot per scene, at most 6 shots. Each line is natural spoken English (or the campaign language) of at most ${MAX_WORDS_PER_SHOT} words.
-- The first shot must open with the hook. The last shot leads into the call to action.
+- Write the number of shots asked for under Length, splitting or merging scenes to get there. Each line is natural spoken English (or the campaign language) of at most ${MAX_WORDS_PER_SHOT} words.
+- Unless told otherwise, the first shot opens with the hook and the last shot leads into the call to action.
 - onScreenText is a short headline (max 6 words) or "".
 - visual describes setting, framing and action only, filmable by a single presenter on a phone. No other people, no readable brand text.
 - showProduct is true where the product should appear on screen.
@@ -215,6 +237,8 @@ type PromptArgs = {
   productName: string;
   /** The first frame already shows the presenter holding the real product. */
   productInFrame?: boolean;
+  /** Apps and websites have nothing to hold up. Default: a physical product. */
+  kind?: ProductKind;
 };
 
 /** Prompt for the still that puts the real product in the presenter's hands (image 1: presenter, image 2: product). */
@@ -249,9 +273,11 @@ export function buildClipPrompt(a: PromptArgs): string {
       : `Vertical social video, fully animated in ${a.styleLabel.toLowerCase()} style, consistent with the reference image.`;
   const product = !a.showProduct
     ? ""
-    : a.productInFrame
-      ? `The presenter is holding the ${a.productName || "product"} shown in the first frame. Keep it exactly as it appears there: same shape, colors, packaging and label. Do not add, change or animate any text on it.`
-      : `The presenter holds up a ${a.productName || "product"} toward the camera. Keep packaging free of readable text and logos.`;
+    : a.kind && a.kind !== "product"
+      ? `The presenter is talking about ${a.productName || `the ${a.kind}`}, ${a.kind === "app" ? "an app" : "a website"}. They hold a phone with its screen facing away from the camera. Never show a screen, interface or logo, and no packaging or other product.`
+      : a.productInFrame
+        ? `The presenter is holding the ${a.productName || "product"} shown in the first frame. Keep it exactly as it appears there: same shape, colors, packaging and label. Do not add, change or animate any text on it.`
+        : `The presenter holds up a ${a.productName || "product"} toward the camera. Keep packaging free of readable text and logos.`;
   const voice = a.voice ? `Voice and delivery: ${a.voice.split("Catchphrases:")[0].trim()}` : "";
   const build = (look: string, voice: string, visual: string) => [
     medium,

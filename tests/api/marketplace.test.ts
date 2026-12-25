@@ -138,8 +138,8 @@ describe("paid brief: publish, apply, hire, escrow, review, release", () => {
     expect(res.status, res.text).toBe(200);
     const ai = await db.application.findMany({ where: { briefId, kind: "ai" } });
     expect(ai.length).toBeGreaterThan(0);
-    expect(ai[0].amountCents).toBe(20_000);
-    expect(ai[0].feeCents).toBe(3_600);
+    expect(ai[0].amountCents).toBe(1_050); // 30 seconds at the per-second price, not the brief's $200
+    expect(ai[0].feeCents).toBe(0);
   });
 
   it("a creator applies once, at the listed price", async () => {
@@ -266,14 +266,14 @@ describe("agent access (REST + MCP)", () => {
     expect(b.createdVia).toBe("api");
   });
 
-  it("drafts a brief from a document (the Atlassian Forge app's path), honouring overrides", async () => {
+  it("drafts a brief from a document, honouring overrides", async () => {
     const text = [
       "Glow Serum launch",
       "A vitamin C serum for dull skin. We want creators to show their morning routine and the texture on camera.",
       "Budget: $900 for 3 creators on TikTok and Instagram Reels.",
     ].join("\n\n");
     const res = await v1FromDocument.POST(
-      agentReq("/api/v1/briefs/from-document", "POST", { text, title: "Glow Serum launch", source_url: "https://acme.atlassian.net/wiki/x/1", slots: 2 }),
+      agentReq("/api/v1/briefs/from-document", "POST", { text, title: "Glow Serum launch", source_url: "https://docs.example.com/launch/1", slots: 2 }),
     );
     const body = await res.json();
     expect(res.status, JSON.stringify(body)).toBe(200);
@@ -282,7 +282,7 @@ describe("agent access (REST + MCP)", () => {
     const b = await db.brief.findUniqueOrThrow({ where: { id: body.brief_id } });
     expect(b.slots).toBe(2);
     expect(body.extracted.price_usd).toBe(300); // $900 budget / 3 creators stated in the document
-    expect(b.summary).toContain("https://acme.atlassian.net/wiki/x/1");
+    expect(b.summary).toContain("https://docs.example.com/launch/1");
     expect((await v1FromDocument.POST(agentReq("/api/v1/briefs/from-document", "POST", { text: "too short" }))).status).toBe(400);
   });
 

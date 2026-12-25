@@ -6,10 +6,12 @@ import {
   SECTION_META,
   SECTION_ORDER,
   SECTION_SCHEMAS,
+  shortLink,
 } from "@/lib/campaign-schema";
 import { mockSection } from "@/lib/ai/mock";
 import { derivedColumns } from "@/lib/campaigns";
 import { campaignMarkdown } from "@/lib/render";
+import { describeInput } from "@/lib/ai/prompts";
 import { completeInput } from "../harness";
 
 const brand = { name: "Glow Labs", industry: "Skincare" };
@@ -127,5 +129,33 @@ describe("campaignMarkdown", () => {
     const md = campaignMarkdown("Draft", { strategy: mockSection("strategy", completeInput(), brand) });
     expect(md).toContain("## Strategy");
     expect(md).not.toContain("## Scripts");
+  });
+});
+
+describe("promoting an app or website", () => {
+  it("needs a link, not a photo, and tells the writer it is digital", () => {
+    const i = completeInput((d) => { d.product.kind = "website"; });
+    expect(missingRequired(i)).toEqual(["Website link"]);
+    i.product.website = "split easy";
+    expect(missingRequired(i)).toEqual(["Website link"]);
+    i.product.website = "spliteasy.com";
+    expect(missingRequired(i)).toEqual([]);
+    expect(describeInput(i, brand)).toContain("nothing physical to hold");
+    expect(describeInput(completeInput(), brand)).not.toContain("nothing physical");
+  });
+
+  it("treats campaigns saved before the choice existed, and unknown values, as physical products", () => {
+    expect(normalizeInput({ product: { name: "Serum" } }).product.kind).toBe("product");
+    expect(normalizeInput({ product: { kind: "boat" } }).product.kind).toBe("product");
+    expect(normalizeInput({ product: { kind: "app" } }).product.kind).toBe("app");
+  });
+
+  it("shortens links for the end card", () => {
+    expect(shortLink("https://www.spliteasy.com/?utm=x")).toBe("spliteasy.com");
+    expect(shortLink("spliteasy.com/start/")).toBe("spliteasy.com/start");
+    expect(shortLink("https://spliteasy.com/a/very/long/path/that/never/fits")).toBe("spliteasy.com");
+    expect(shortLink("https://apps.apple.com/us/app/spliteasy/id123")).toBe("Get it on the App Store");
+    expect(shortLink("https://play.google.com/store/apps/details?id=x")).toBe("Get it on Google Play");
+    for (const bad of ["", "https://", "spliteasy", "javascript:alert(1)"]) expect(shortLink(bad), bad).toBe("");
   });
 });

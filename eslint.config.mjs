@@ -12,8 +12,7 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Atlassian Forge app: its own package, bundled by the Forge CLI.
-    "forge/**",
+    "convex/_generated/**",
   ]),
 ]);
 

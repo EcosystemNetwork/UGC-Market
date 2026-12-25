@@ -3,23 +3,29 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "./api";
 
-export function BillingButton({ plan, addCredits, videoPack, label, primary }: { plan?: string; addCredits?: boolean; videoPack?: string; label: string; primary?: boolean }) {
+export function BillingButton({ plan, pack, label, primary, confirmText, disabled }: { plan?: string; pack?: string; label: string; primary?: boolean; confirmText?: string; disabled?: boolean }) {
   const router = useRouter();
-  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   return (
     <span className="inline-flex flex-col gap-1">
       <button
         className={`btn ${primary ? "btn-primary" : ""}`}
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={async () => {
+          if (confirmText && !confirm(confirmText)) return;
           setBusy(true);
-          setErr("");
+          setMsg(null);
           try {
-            await api("/api/billing", "POST", { plan, addCredits, videoPack });
+            const r = await api<{ checkoutUrl?: string; message?: string }>("/api/billing", "POST", { plan, pack });
+            if (r.checkoutUrl) {
+              window.location.href = r.checkoutUrl;
+              return;
+            }
+            if (r.message) setMsg({ text: r.message, bad: false });
             router.refresh();
           } catch (e) {
-            setErr((e as Error).message);
+            setMsg({ text: (e as Error).message, bad: true });
           } finally {
             setBusy(false);
           }
@@ -27,7 +33,7 @@ export function BillingButton({ plan, addCredits, videoPack, label, primary }: {
       >
         {label}
       </button>
-      {err && <span role="alert" className="text-xs text-bad">{err}</span>}
+      {msg && <span role={msg.bad ? "alert" : "status"} className={`text-xs ${msg.bad ? "text-bad" : "text-muted"}`}>{msg.text}</span>}
     </span>
   );
 }

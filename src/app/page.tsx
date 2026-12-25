@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getCtx } from "@/lib/auth";
-import { PLANS, CREDIT_PACK, VIDEO_CREDIT_PACKS, type PlanId } from "@/lib/plans";
+import { AI_HIRE_CENTS, AI_HIRE_SECONDS, CENTS_PER_SECOND, dollars, formatSeconds, PLAN_IDS, PLANS, SECOND_PACKS } from "@/lib/pricing";
+import { feeBps } from "@/lib/marketplace/fees";
 import { CORE_ROSTER_SIZE } from "@/lib/models";
 import { getShowcase, type ShowcaseCreator } from "@/lib/showcase";
 import { SiteHeader } from "@/components/marketing/SiteHeader";
@@ -43,7 +44,7 @@ const FAQ = [
   ["Which platforms are the videos made for?", "TikTok, Instagram Reels and YouTube Shorts in 9:16 by default, with square and landscape cuts for feeds and YouTube."],
   ["What does one creator in four styles mean?", "Each creator is one persona available as human-realistic, cartoon, anime and 3D-animated, so the same face can front a performance ad and a playful brand spot."],
   ["Can I edit before anything is produced?", "Yes. Every section of the campaign (strategy, concepts, scripts, shots) is editable by hand or with AI, and versioned so you can roll back."],
-  ["Do I need a card to try it?", `No. The free plan includes ${PLANS.free.generationsPerMonth} complete campaigns a month and unlimited free video previews. Finished videos come with paid plans or as credits from $${VIDEO_CREDIT_PACKS[1].price / VIDEO_CREDIT_PACKS[1].credits} each.`],
+  ["Do I need a card to try it?", `No. The free plan includes ${PLANS.free.generationsPerMonth} complete campaigns a month and unlimited free video previews. Finished video comes with paid plans or costs up to ${dollars(CENTS_PER_SECOND)} a second.`],
 ];
 
 export default async function Home() {
@@ -279,25 +280,25 @@ export default async function Home() {
             <h2 className="mt-3 text-4xl font-semibold tracking-tight md:text-5xl">
               Start free. <span className="display italic">Scale when it pays.</span>
             </h2>
-            <p className="mx-auto mt-4 max-w-xl text-lg text-muted">Monthly plans with finished videos included. Cancel any time.</p>
+            <p className="mx-auto mt-4 max-w-xl text-lg text-muted">Finished video is priced by the second, from a 15-second ad to a 20-minute explainer. Cancel any time.</p>
           </div>
           <div className="mt-14 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            {(Object.keys(PLANS) as PlanId[]).map((id) => {
+            {PLAN_IDS.map((id) => {
               const p = PLANS[id];
               const hot = id === "growth";
               return (
                 <div key={id} className={`relative flex flex-col rounded-2xl border p-7 ${hot ? "border-night bg-night text-white shadow-2xl shadow-black/20 lg:-my-4 lg:py-11" : "border-line bg-surface"}`}>
-                  {hot && <span className="absolute -top-3 left-7 rounded-full bg-accent px-3 py-1 text-xs font-semibold text-white">Best price per video</span>}
+                  {hot && <span className="absolute -top-3 left-7 rounded-full bg-accent px-3 py-1 text-xs font-semibold text-white">For regular posting</span>}
                   <h3 className="font-semibold">{p.name}</h3>
                   <p className="mt-4 flex items-baseline gap-1">
                     <span className="text-5xl font-semibold tracking-tight">${p.price}</span>
                     <span className={hot ? "text-white/55" : "text-muted"}>/mo</span>
                   </p>
                   <p className={`mt-2 text-sm font-medium ${hot ? "text-accent" : "text-ink"}`}>
-                    {p.videosPerMonth ? `${p.videosPerMonth} finished video${p.videosPerMonth === 1 ? "" : "s"} / month` : "Unlimited free previews"}
+                    {p.secondsPerMonth ? `${formatSeconds(p.secondsPerMonth)} of finished video / month` : "Pay as you go for finished video"}
                   </p>
                   <ul className={`mt-6 flex-1 space-y-2.5 text-sm ${hot ? "text-white/70" : "text-muted"}`}>
-                    {p.features.filter((f) => !/AI video|video previews/.test(f)).map((f) => (
+                    {p.features.map((f) => (
                       <li key={f} className="flex gap-2"><span aria-hidden className="text-accent">✓</span>{f}</li>
                     ))}
                   </ul>
@@ -311,10 +312,23 @@ export default async function Home() {
               );
             })}
           </div>
-          <p className="mt-10 text-center text-sm text-muted">
-            Just one campaign? Buy a single package for ${CREDIT_PACK.price}. Need more videos? Video credits are ${VIDEO_CREDIT_PACKS[0].price} each or{" "}
-            {VIDEO_CREDIT_PACKS[1].credits} for ${VIDEO_CREDIT_PACKS[1].price}, no subscription.
-          </p>
+          <div className="mx-auto mt-12 grid max-w-4xl gap-4 md:grid-cols-2">
+            <div className="rounded-2xl border border-line bg-surface p-7">
+              <h3 className="font-semibold">Extra video: {dollars(CENTS_PER_SECOND)} a second</h3>
+              <p className="mt-2 text-sm text-muted">No subscription needed, and it never expires. You only use the seconds delivered; previews and failed renders are free.</p>
+              <dl className="mt-4 space-y-1.5 text-sm">
+                {[30, 300, 1200].map((n) => (
+                  <div key={n} className="flex justify-between"><dt className="text-muted">{formatSeconds(n)} video</dt><dd className="font-medium">{dollars(n * CENTS_PER_SECOND)}</dd></div>
+                ))}
+              </dl>
+              <p className="mt-3 text-xs text-muted">Cheaper in bulk: {SECOND_PACKS.slice(1).map((k) => `${formatSeconds(k.seconds)} for $${k.price}`).join(", ")}.</p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-7">
+              <h3 className="font-semibold">Hiring a creator: their price + {feeBps() / 100}%</h3>
+              <p className="mt-2 text-sm text-muted">Post a brief at the price you choose. Human creators keep all of it; our service fee is added on top. You pay when you accept someone, and the money is released when you approve the video.</p>
+              <p className="mt-3 text-sm text-muted">AI models that apply cost {dollars(AI_HIRE_CENTS)} for a {AI_HIRE_SECONDS}-second video, or your price if it&apos;s lower, with no fee.</p>
+            </div>
+          </div>
         </section>
 
         {/* FAQ */}

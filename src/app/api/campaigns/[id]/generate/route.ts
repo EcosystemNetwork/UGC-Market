@@ -1,11 +1,10 @@
 import { after } from "next/server";
-import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { startGeneration } from "@/lib/generations";
 import { apiCtx, err, json } from "@/lib/http";
 import { findCampaign } from "@/lib/campaigns";
 import { missingRequired, normalizeInput } from "@/lib/campaign-schema";
-import { reserveGeneration } from "@/lib/plans";
+import { checkGeneration } from "@/lib/plans";
 import { rateLimit } from "@/lib/rate-limit";
 import { reapStaleJobs, runGeneration, SECTION_JOB_TYPES } from "@/lib/ai/pipeline";
 import { audit } from "@/lib/audit";
@@ -26,15 +25,15 @@ export async function POST(_req: Request, { params }: RouteContext<"/api/campaig
   if (running) return json({ jobId: running.id, alreadyRunning: true });
 
   if (!rateLimit(`gen:${ctx.org.id}`, 10, 60 * 60 * 1000).ok) return err("Too many generations this hour. Try again shortly.", 429);
-  const reserved = await reserveGeneration(ctx.org.id);
-  if (!reserved.ok) return err(reserved.reason, 402);
+  const allowed = await checkGeneration(ctx.org.id);
+  if (!allowed.ok) return err(allowed.reason, 402);
 
   const job = await db.aIJob.create({
     data: {
       organizationId: ctx.org.id,
       campaignId: c.id,
       jobType: "generate",
-      inputData: { usedCredit: reserved.usedCredit } as Prisma.InputJsonValue,
+      inputData: {},
       outputData: {},
     },
   });

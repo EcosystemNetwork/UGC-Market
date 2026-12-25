@@ -4,32 +4,25 @@ import os from "node:os";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
+import { publishJob } from "../live";
 import { audit } from "../audit";
 import { currentSections } from "../sections";
 import { styleLabel } from "../models";
-import { getProvider } from "../ai/provider";
-import { SYSTEM_BASE, describeInput } from "../ai/prompts";
+import { describeInput } from "../ai/prompts";
 import { loadContext } from "../ai/pipeline";
-import { ADAPT_SYSTEM, AdaptedScriptSchema, CLIP_SECONDS, buildClipPrompt, buildProductFramePrompt, enforcePresenterRules, mockAdapt, pickClipSeconds, wrapText, type AdaptedScript, type Script } from "./compose";
+import { CLIP_SECONDS, buildClipPrompt, buildProductFramePrompt, mockAdapt, pickClipSeconds, wrapText, type AdaptedScript, type Script } from "./compose";
 import { concat, endCard, extractAudio, finishClip, portraitFrame, probe, replaceAudio } from "./ffmpeg";
 import { getVoiceEngine } from "../voice/elevenlabs";
 import { findPreset } from "../voice/presets";
-import { getPreviewProvider, getVideoProvider } from "./provider";
-import { MAX_VIDEO_SHOTS, refundVideoCredit, type VideoBilling } from "../plans";
+import { getPreviewProvider, getVideoProvider, VideoProviderError } from "./provider";
+import { DEFAULT_VIDEO_SECONDS, MAX_PREVIEW_SECONDS, settleVideo, type VideoBilling, type VideoCharge } from "../plans";
+import { writeScript } from "./script";
 import { downloadImage } from "./fetch";
 import { TEMPLATE_SYSTEM, findTemplate, mockFromTemplate, templateBrief } from "./templates";
+import { isDigital, shortLink } from "../campaign-schema";
 import { imageList, uploadFile, uploadName } from "../uploads";
 import { copyStoredTo, moveToBucket, type Stored } from "../storage";
 import { finishGeneration } from "../generations";
-
-export const VIDEO_STAGE_LABELS: Record<string, string> = {
-  prepare: "Preparing the presenter and product",
-  frame: "Putting your product in the presenter's hands",
-  adapt: "Adapting the script for an AI presenter",
-  clips: "Generating video clips",
-  assemble: "Editing: captions, product, end card",
-  done: "Complete",
-};
 
 /** Always burned into every frame. Generated presenters are openly AI (FTC 16 CFR 465, platform AI-content rules). */
 export const AI_LABEL = "AI-generated";
@@ -50,6 +43,10 @@ export type VideoInput = {
   voice?: string;
   /** How this render is paid for. "preview" renders a free still-image preview. */
   billing?: VideoBilling;
+  /** Length the brand asked for. The finished video never runs longer, apart from the free end card. */
+  seconds?: number;
+  /** Seconds reserved for this render, replaced by the seconds actually used when it ends. */
+  charge?: VideoCharge;
 };
 export type VideoOutput = {
   /** A free preview: still image, captions and timing, no video model. */
@@ -73,6 +70,10 @@ export type VideoOutput = {
   adapted?: AdaptedScript;
   clipsDone?: number;
   clipsTotal?: number;
+  /** Seconds of generated video delivered, without the end card. This is what a paid render is charged. */
+  billedSeconds?: number;
+  /** Set when a few clips couldn't be generated and were left out. */
+  clipNote?: string;
   estimatedCents?: number;
   file?: string; // relative to the storage root
   seconds?: number;
@@ -96,27 +97,44 @@ export function videoFile(rel: string): Stored | null {
   return local ? { key: `videos/${rel}`, local } : null;
 }
 
-/** Video renders run longer than text jobs; fail ones left running by a restart. */
-export async function reapStaleVideoJobs(campaignId: string) {
-  const cutoff = new Date(Date.now() - 45 * 60 * 1000);
-  await db.aIJob.updateMany({
-    where: { campaignId, jobType: "video", status: { in: ["queued", "running"] }, createdAt: { lt: cutoff } },
-    data: { status: "failed", errorMessage: "The render was interrupted (server restart or timeout). Retry it.", finishedAt: new Date() },
-  });
+const CONCURRENCY = Math.max(1, Number(process.env.VIDEO_CONCURRENCY) || 3);
+
+/** Longest a render of this length can plausibly take, in minutes. */
+export function renderLimitMinutes(seconds: number) {
+  return 45 + Math.ceil((seconds / 7 / CONCURRENCY) * 4);
 }
 
-/** Run tasks with at most `limit` in flight. */
-async function pool<T>(items: T[], limit: number, fn: (item: T, i: number) => Promise<void>) {
+/** Fail renders left running by a restart, and give their seconds back. */
+export async function reapStaleVideoJobs(campaignId: string) {
+  const jobs = await db.aIJob.findMany({ where: { campaignId, jobType: "video", status: { in: ["queued", "running"] } }, select: { id: true, createdAt: true, inputData: true } });
+  for (const j of jobs) {
+    const limit = renderLimitMinutes((j.inputData as VideoInput).seconds ?? DEFAULT_VIDEO_SECONDS);
+    if (Date.now() - j.createdAt.getTime() < limit * 60_000) continue;
+    if (await settleVideo(j.id, { status: "failed", message: "The render was interrupted (server restart or timeout). Retry it." })) await finishGeneration(j.id);
+  }
+}
+
+/** Run tasks with at most `limit` in flight. After a failure no new task starts, and it waits for the ones in flight. */
+export async function pool<T>(items: T[], limit: number, fn: (item: T, i: number) => Promise<void>) {
   let next = 0;
+  const errors: unknown[] = [];
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
+      while (next < items.length && !errors.length) {
         const i = next++;
-        await fn(items[i], i);
+        try {
+          await fn(items[i], i);
+        } catch (e) {
+          errors.push(e);
+        }
       }
     }),
   );
+  if (errors.length) throw errors[0];
 }
+
+/** Clips a render may lose before it fails as a whole: none for short ads, 1 in 20 for long videos. */
+const lostClipsAllowed = (clips: number) => Math.floor(clips / 20);
 
 /** Render one finished video for a job. Never throws; records failures on the job. */
 export async function runVideoRender(jobId: string) {
@@ -124,7 +142,10 @@ export async function runVideoRender(jobId: string) {
   if (!job || job.status !== "queued") return;
   const input = job.inputData as VideoInput;
   const out: VideoOutput = {};
-  const save = (data: Prisma.AIJobUpdateInput) => db.aIJob.update({ where: { id: jobId }, data: { ...data, outputData: out as Prisma.InputJsonValue } });
+  const save = async (data: Prisma.AIJobUpdateInput) => {
+    await db.aIJob.update({ where: { id: jobId }, data: { ...data, outputData: out as Prisma.InputJsonValue } });
+    publishJob(jobId);
+  };
   const work = await mkdtemp(path.join(os.tmpdir(), "ugc-video-"));
 
   try {
@@ -166,6 +187,9 @@ export async function runVideoRender(jobId: string) {
     const persona = path.join(work, "persona.jpg");
     await portraitFrame(personaRaw, persona);
 
+    // An app or website has no object to put in the presenter's hands; its images are screenshots.
+    const { kind } = campaignInput.product;
+    const digital = isDigital(kind);
     // The chosen product image (an upload or a link), else the first one on the campaign.
     const images = imageList(campaignInput.product.images);
     const productRef = input.productImage && images.includes(input.productImage) ? input.productImage : images[0];
@@ -186,14 +210,15 @@ export async function runVideoRender(jobId: string) {
       quality ? `## Compliance review of this campaign\n${JSON.stringify({ complianceFlags: quality.complianceFlags, requiredDisclosures: quality.requiredDisclosures })}` : "",
       `## Presenter\n${model.name}: ${model.bio}\nVoice: ${model.voice ?? "natural"}`,
     ];
-    const written = template
-      ? await getProvider().structured({
-          stage: "video script",
-          schema: AdaptedScriptSchema,
-          system: `${SYSTEM_BASE}\n\n${ADAPT_SYSTEM}\n\n${TEMPLATE_SYSTEM}`,
-          prompt: [...shared, templateBrief(template, input.prompt ?? "")].filter(Boolean).join("\n\n"),
-          mock: () =>
-            mockFromTemplate(
+    const asked = input.seconds ?? DEFAULT_VIDEO_SECONDS;
+    const adapted = await writeScript({
+      seconds: preview ? Math.min(asked, MAX_PREVIEW_SECONDS) : asked,
+      system: template ? [TEMPLATE_SYSTEM] : [],
+      context: (n) => [...shared, template ? templateBrief(template, input.prompt ?? "", n) : `## Script to adapt\n${JSON.stringify(script)}`].filter(Boolean).join("\n\n"),
+      facts: { name: campaignInput.product.name, benefits: campaignInput.product.benefits, description: campaignInput.product.description },
+      mock: () =>
+        template
+          ? mockFromTemplate(
               template,
               {
                 product: campaignInput.product.name,
@@ -202,25 +227,13 @@ export async function runVideoRender(jobId: string) {
                 problems: campaignInput.audience.problems,
                 audience: campaignInput.audience.personas || campaignInput.audience.demographics,
                 cta: campaignInput.audience.desiredBehavior,
+                kind,
               },
               input.prompt ?? "",
-            ),
-          effort: "low",
-        })
-      : await getProvider().structured({
-          stage: "video script",
-          schema: AdaptedScriptSchema,
-          system: `${SYSTEM_BASE}\n\n${ADAPT_SYSTEM}`,
-          prompt: [...shared, `## Script to adapt\n${JSON.stringify(script)}`].filter(Boolean).join("\n\n"),
-          mock: () => mockAdapt(script!),
-          effort: "low",
-        });
-    // Backstop for both Claude and the offline writer: no personal-use, results or unsupported claims.
-    const adapted = enforcePresenterRules(
-      written,
-      { name: campaignInput.product.name, benefits: campaignInput.product.benefits, description: campaignInput.product.description },
-      MAX_VIDEO_SHOTS,
-    );
+            )
+          : mockAdapt(script!),
+      onProgress: (done, total) => save({ progress: 8 + Math.round((3 * done) / total) }),
+    });
     out.adapted = adapted;
     const shots = adapted.shots.filter((s) => s.line.trim());
     if (!shots.length) throw new Error("The adapted script has no spoken lines.");
@@ -231,7 +244,7 @@ export async function runVideoRender(jobId: string) {
 
     // ---- put the real product in the presenter's hands for product shots
     let productFrame: string | null = null;
-    if (provider.composeFrame && productImage && shots.some((s) => s.showProduct)) {
+    if (!digital && provider.composeFrame && productImage && shots.some((s) => s.showProduct)) {
       await save({ stage: "frame", progress: 11 });
       try {
         const raw = path.join(work, "product-frame-src");
@@ -271,8 +284,11 @@ export async function runVideoRender(jobId: string) {
     await save({ stage: "clips", progress: 15 });
 
     // ---- generate clips (in parallel, capped) and finish each one
-    const finished: string[] = new Array(shots.length);
-    await pool(shots, Number(process.env.VIDEO_CONCURRENCY ?? 3), async (shot, i) => {
+    const finished: (string | null)[] = new Array(shots.length).fill(null);
+    const lost: number[] = [];
+    await pool(shots, CONCURRENCY, async (shot, i) => {
+      // Stop paying for clips once the job has been ended elsewhere.
+      if (!(await db.aIJob.count({ where: { id: jobId, status: "running" } }))) throw new Error("The render was stopped.");
       const raw = path.join(work, `raw-${i}.mp4`);
       // Offline preview has no speech: speak the line first, then size the clip to fit it.
       let tts: string | null = null;
@@ -290,7 +306,7 @@ export async function runVideoRender(jobId: string) {
         }
       }
       const inFrame = Boolean(shot.showProduct && productFrame);
-      const cost = await provider.renderClip({
+      const request = {
         imagePath: inFrame ? productFrame! : persona,
         seconds: clipSeconds,
         outPath: raw,
@@ -304,8 +320,24 @@ export async function runVideoRender(jobId: string) {
           showProduct: shot.showProduct,
           productName: campaignInput.product.name,
           productInFrame: inFrame,
+          kind,
         }),
-      });
+      };
+      let cost: number | void;
+      try {
+        // One bad clip shouldn't waste the others: try it twice, then leave it out of a long video.
+        cost = await provider.renderClip(request).catch((e) => {
+          if (e instanceof VideoProviderError && e.fatal) throw e;
+          console.error("[video] clip, retrying", jobId, i, e);
+          return provider.renderClip(request);
+        });
+      } catch (e) {
+        if ((e instanceof VideoProviderError && e.fatal) || lost.length >= lostClipsAllowed(shots.length)) throw e;
+        console.error("[video] clip left out", jobId, i, e);
+        lost.push(i);
+        out.estimatedCents = Math.round((out.estimatedCents ?? 0) - seconds[i] * provider.centsPerSecond);
+        return;
+      }
       // Replace this clip's estimate with the real price when the provider reports it.
       if (typeof cost === "number") out.estimatedCents = Math.round((out.estimatedCents ?? 0) + cost - seconds[i] * provider.centsPerSecond);
       let source = raw;
@@ -339,6 +371,7 @@ export async function runVideoRender(jobId: string) {
         caption: wrapText(shot.line, 26),
         headline: wrapText(shot.onScreenText, 22, 2),
         productImage: shot.showProduct && !inFrame ? productImage : null,
+        screenshot: digital,
         label: AI_LABEL,
       });
       finished[i] = done;
@@ -346,30 +379,34 @@ export async function runVideoRender(jobId: string) {
       await save({ progress: 15 + Math.round((70 * out.clipsDone) / shots.length) });
     });
 
+    if (lost.length) {
+      out.clipNote = `${lost.length} of ${shots.length} clips couldn't be generated and ${lost.length === 1 ? "was" : "were"} left out. You aren't charged for ${lost.length === 1 ? "it" : "them"}.`;
+    }
+    out.billedSeconds = seconds.reduce((sum, s, i) => sum + (finished[i] ? s : 0), 0);
     if (voiceFailures.length) out.voiceNote = `Couldn't use the chosen voice for ${voiceFailures.join("; ")}`.slice(0, 400);
 
     // ---- end card + join
     await save({ stage: "assemble", progress: 88 });
     const card = path.join(work, "end.mp4");
-    await endCard({ output: card, workDir: work, cta: wrapText(adapted.cta || script?.closingCta || "", 24, 5), brand: brand.name, productImage, label: AI_LABEL });
+    await endCard({ output: card, workDir: work, cta: wrapText(adapted.cta || script?.closingCta || "", 24, 5), brand: brand.name, productImage, link: digital ? shortLink(campaignInput.product.website) : "", label: AI_LABEL });
     const rel = path.join(job.organizationId, `${job.id}.mp4`);
     const dest = videoPath(rel);
     if (!dest) throw new Error("Invalid storage path.");
     await mkdir(path.dirname(dest), { recursive: true });
-    await concat([...finished, card], dest, work);
+    await concat([...finished.filter((f) => f !== null), card], dest, work);
     out.file = rel;
     out.seconds = Math.round((await probe(dest)).seconds * 10) / 10;
     out.bytes = (await stat(dest)).size;
     // The render is already paid for: if the bucket is down, keep serving it from disk.
     await moveToBucket(videoFile(rel)!, "video/mp4").catch((e) => console.error("[video] upload to storage", jobId, e));
 
-    await save({ status: "succeeded", stage: "done", progress: 100, finishedAt: new Date() });
-    await audit(job.organizationId, null, "video.rendered", "campaign", campaign.id);
+    const settled = await settleVideo(jobId, { status: "succeeded", seconds: out.billedSeconds, data: { stage: "done", progress: 100, outputData: out as Prisma.InputJsonValue } });
+    if (settled) await audit(job.organizationId, null, "video.rendered", "campaign", campaign.id);
   } catch (e) {
     console.error("[video]", jobId, e);
-    await save({ status: "failed", errorMessage: (e as Error).message.slice(0, 500), finishedAt: new Date() }).catch(() => {});
-    // A failed final doesn't cost the brand: plan renders aren't counted, and a spent credit comes back.
-    if (input.billing === "credit") await refundVideoCredit(job.organizationId).catch((err) => console.error("[video] refund", jobId, err));
+    await save({}).catch(() => {});
+    // A failed render is free: its reserved seconds come back.
+    await settleVideo(jobId, { status: "failed", message: (e as Error).message }).catch((err) => console.error("[video] settle", jobId, err));
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => {});
     await finishGeneration(jobId);

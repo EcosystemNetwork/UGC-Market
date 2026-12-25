@@ -5,12 +5,17 @@ import Link from "next/link";
 import { api } from "./api";
 import { AreaField, ChipGroup, TextField } from "./Field";
 import { GenerationProgress } from "./GenerationProgress";
+import { ProductImport } from "./ProductImport";
+import { PromoteField } from "./PromoteField";
+import type { ProductFields } from "../../convex/firecrawl";
 import {
   COMPENSATION_TYPES,
   CREATIVE_STYLES,
   DELIVERABLE_OPTIONS,
+  KIND_COPY,
   OBJECTIVES,
   PLATFORMS,
+  isDigital,
   missingRequired,
   type CampaignInput,
 } from "@/lib/campaign-schema";
@@ -100,6 +105,19 @@ export function CampaignWizard({
       return d;
     });
 
+  /** Add what the product page said to the fields still empty. Returns the names of the fields it filled. */
+  function fillProduct(found: ProductFields, url: string) {
+    const names: Record<keyof ProductFields, string> = { name: "name", category: "category", price: "price", description: "description", benefits: "benefits", usps: "selling points", limitations: "limitations", images: "images" };
+    // `latest` and not `input`: the person may have typed while the page was being read.
+    const empty = (Object.keys(names) as (keyof ProductFields)[]).filter((k) => found[k] && !latest.current.product[k].trim());
+    update((d) => {
+      for (const k of empty) if (!d.product[k].trim()) d.product[k] = found[k];
+      d.product.website = url;
+      return d;
+    });
+    return empty.map((k) => names[k]);
+  }
+
   async function go(n: number) {
     const next = Math.min(6, Math.max(1, n));
     setStep(next);
@@ -121,6 +139,9 @@ export function CampaignWizard({
   }
 
   const missing = missingRequired(input);
+  const { kind } = input.product;
+  const copy = KIND_COPY[kind];
+  const digital = isDigital(kind);
 
   return (
     <div className="mx-auto max-w-3xl px-6 py-10">
@@ -162,18 +183,20 @@ export function CampaignWizard({
 
         {step === 2 && (
           <>
-            <StepTitle title="The product" sub="Specifics make better scripts. Limitations keep creators from overclaiming." />
+            <StepTitle title={`The ${copy.noun}`} sub="Specifics make better scripts. Limitations keep creators from overclaiming." />
+            <PromoteField value={kind} onChange={(k) => update((d) => { d.product.kind = k; return d; })} />
+            <ProductImport campaignId={campaignId} kind={kind} initialUrl={input.product.website} onProduct={fillProduct} />
             <div className="grid gap-5 sm:grid-cols-2">
-              <TextField label="Product name" required value={input.product.name} onChange={setP("product", "name")} />
+              <TextField label={copy.name} required value={input.product.name} onChange={setP("product", "name")} />
               <TextField label="Category" value={input.product.category} onChange={setP("product", "category")} />
-              <TextField label="Product website" value={input.product.website} onChange={setP("product", "website")} placeholder="https://" />
-              <TextField label="Price" value={input.product.price} onChange={setP("product", "price")} placeholder="$34" />
+              <TextField label={copy.link} required={digital} value={input.product.website} onChange={setP("product", "website")} placeholder={copy.linkPlaceholder} hint={digital ? "Shown at the end of every video." : undefined} />
+              <TextField label="Price" value={input.product.price} onChange={setP("product", "price")} placeholder={digital ? "Free, or $9/month" : "$34"} />
             </div>
-            <AreaField label="Product description" required value={input.product.description} onChange={setP("product", "description")} />
+            <AreaField label={digital ? "What is it and what does it do?" : "Product description"} required value={input.product.description} onChange={setP("product", "description")} />
             <AreaField label="Benefits" value={input.product.benefits} onChange={setP("product", "benefits")} hint="One per line." />
             <AreaField label="Unique selling propositions" value={input.product.usps} onChange={setP("product", "usps")} hint="What makes it different. One per line." />
             <AreaField label="Limitations" value={input.product.limitations} onChange={setP("product", "limitations")} hint="Anything creators must not imply, e.g. 'not suitable for children', 'results vary'." />
-            <AreaField label="Product image links" value={input.product.images} onChange={setP("product", "images")} rows={2} hint="One URL per line." />
+            <AreaField label={digital ? "Screenshot links (optional)" : "Product image links"} value={input.product.images} onChange={setP("product", "images")} rows={2} hint={digital ? "One image URL per line. Videos show the first one while the presenter talks; without one they use only the link." : "One URL per line."} />
           </>
         )}
 
@@ -248,12 +271,12 @@ export function CampaignWizard({
                     {hasSections ? "Regenerate campaign" : "Generate campaign"}
                   </button>
                   <span className="text-sm text-muted">
-                    Uses 1 of {generationsLeft} generation{generationsLeft === 1 ? "" : "s"} left · {providerLabel}
+                    Included in your plan ({generationsLeft} left this month) · {providerLabel}
                   </span>
                 </div>
                 {generationsLeft <= 0 && (
                   <p className="text-sm text-bad">
-                    You&apos;re out of generations this month. <Link className="underline" href="/billing">Upgrade or buy a credit</Link>.
+                    You&apos;ve reached this month&apos;s campaign limit. <Link className="underline" href="/billing">Upgrade for more</Link>.
                   </p>
                 )}
                 {genError && <p role="alert" className="text-sm text-bad">{genError}</p>}
@@ -288,7 +311,7 @@ function StepTitle({ title, sub }: { title: string; sub: string }) {
 function Review({ input, onEdit }: { input: CampaignInput; onEdit: (n: number) => void }) {
   const rows: [string, string, number][] = [
     ["Objectives", input.objectives.join(", "), 1],
-    ["Product", [input.product.name, input.product.price].filter(Boolean).join(" · "), 2],
+    [KIND_COPY[input.product.kind].option, [input.product.name, isDigital(input.product.kind) && input.product.website, input.product.price].filter(Boolean).join(" · "), 2],
     ["Audience", [input.audience.ageRange, input.audience.demographics || input.audience.personas].filter(Boolean).join(" · "), 3],
     ["Platforms", input.config.platforms.join(", "), 4],
     ["Creators / budget", [input.config.creatorCount && `${input.config.creatorCount} creators`, input.config.budget].filter(Boolean).join(" · "), 4],

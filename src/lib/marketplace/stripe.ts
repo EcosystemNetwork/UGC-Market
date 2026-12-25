@@ -49,7 +49,7 @@ export class StripeError extends Error {
  */
 const hourly = (key: string) => `${key}-${Math.floor(Date.now() / 3_600_000)}`;
 
-async function stripe<T>(method: "GET" | "POST", path: string, params: Params = {}, idempotencyKey?: string): Promise<T> {
+export async function stripe<T>(method: "GET" | "POST", path: string, params: Params = {}, idempotencyKey?: string): Promise<T> {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error("Stripe is not configured");
   const body = encode(params).join("&");
@@ -68,7 +68,7 @@ async function stripe<T>(method: "GET" | "POST", path: string, params: Params = 
   return data;
 }
 
-/** Checkout for one hire: the creator's price plus the platform fee, as two line items. */
+/** Checkout for one hire: the creator's price plus the platform fee, if any, as separate line items. */
 export async function createHireCheckout(opts: {
   applicationId: string;
   briefTitle: string;
@@ -90,7 +90,7 @@ export async function createHireCheckout(opts: {
       payment_intent_data: { transfer_group: opts.applicationId, metadata: { applicationId: opts.applicationId } },
       line_items: [
         { quantity: 1, price_data: { currency: "usd", unit_amount: opts.amountCents, product_data: { name: `${opts.briefTitle}: video by ${opts.creatorName}` } } },
-        { quantity: 1, price_data: { currency: "usd", unit_amount: opts.feeCents, product_data: { name: "UGC Market service fee" } } },
+        ...(opts.feeCents ? [{ quantity: 1, price_data: { currency: "usd", unit_amount: opts.feeCents, product_data: { name: "UGC Market service fee" } } }] : []),
       ],
     },
     `checkout-${opts.applicationId}`,

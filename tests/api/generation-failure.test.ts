@@ -41,20 +41,15 @@ describe("a generation that fails part-way (spec test 11)", () => {
     expect(c.status).toBe("draft");
   });
 
-  it("refunds a purchased credit spent on the failed run", async () => {
-    const u = await signUp("fail-credit");
+  it("doesn't use up the last run of the month", async () => {
+    const u = await signUp("fail-last");
     await onboard(u);
     const id = await createCampaign(u);
-    // Use up the free plan's 2 monthly generations, then hold one purchased credit.
-    for (let i = 0; i < 2; i++) {
-      await db.aIJob.create({ data: { organizationId: u.orgId, campaignId: id, jobType: "generate", status: "succeeded", inputData: {}, outputData: {} } });
-    }
-    await db.subscription.update({ where: { organizationId: u.orgId }, data: { credits: 1 } });
+    // The free plan has 2 a month; one is already used.
+    await db.aIJob.create({ data: { organizationId: u.orgId, campaignId: id, jobType: "generate", status: "succeeded", inputData: {}, outputData: {} } });
 
-    const { start, job } = await generate(u, id);
-    expect(start.status).toBe(200);
-    expect(job?.status).toBe("failed");
-    const sub = await db.subscription.findUniqueOrThrow({ where: { organizationId: u.orgId } });
-    expect(sub.credits).toBe(1);
+    expect((await generate(u, id)).job?.status).toBe("failed");
+    expect((await getUsage(u.orgId)).generationsLeft).toBe(1);
+    expect((await generate(u, id)).start.status).toBe(200);
   });
 });

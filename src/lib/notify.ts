@@ -1,6 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import { db } from "./db";
+import { publishUnread } from "./live";
 
 /**
  * Marketplace notifications. Each one is stored (creators see theirs on /creator) and emailed
@@ -53,6 +54,7 @@ export async function notifyUsers(userIds: string[], n: Note) {
   for (const userId of unique) {
     const row = await db.notification.create({ data: { userId, kind: n.kind, subject: n.subject.slice(0, 200), body: n.body.slice(0, 2000), link: n.link ?? null } });
     ids.push(row.id);
+    publishUnread(userId);
   }
   try {
     after(() => deliver(ids));

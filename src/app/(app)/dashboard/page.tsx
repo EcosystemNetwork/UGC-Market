@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { getUsage } from "@/lib/plans";
+import { formatSeconds, getUsage } from "@/lib/plans";
 import { statusLabel } from "@/lib/campaign-schema";
 
 export const metadata = { title: "Overview" };
@@ -51,7 +51,7 @@ export default async function Dashboard() {
   const stats: [string, string, string?][] = [
     ["Active campaigns", String(active)],
     ["Total campaigns", String(total)],
-    ["Generations left", String(usage.generationsLeft), `${usage.generations}/${usage.limits.generationsPerMonth} used this month${usage.credits ? ` + ${usage.credits} credit${usage.credits > 1 ? "s" : ""}` : ""}`],
+    ["Finished video left", formatSeconds(usage.secondsLeft), usage.purchasedSeconds ? `${formatSeconds(usage.planSecondsLeft)} from your plan + ${formatSeconds(usage.purchasedSeconds)} bought` : undefined],
     ["Plan", usage.limits.name],
   ];
 

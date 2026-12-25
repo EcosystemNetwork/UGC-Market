@@ -3,10 +3,10 @@ import { requireCtx, canEdit } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { findCampaign } from "@/lib/campaigns";
 import { currentSections } from "@/lib/sections";
-import { normalizeInput } from "@/lib/campaign-schema";
+import { isDigital, normalizeInput, shortLink } from "@/lib/campaign-schema";
 import { MODEL_STYLE_KEYS, jsonStrings, recommendModels, styleLabel } from "@/lib/models";
 import { getUsage } from "@/lib/plans";
-import { finalsAvailable, getVideoProvider, videoProviderLabel } from "@/lib/video/provider";
+import { finalsAvailable, videoProviderLabel } from "@/lib/video/provider";
 import { reapStaleVideoJobs } from "@/lib/video/pipeline";
 import { toVideo } from "@/lib/video/view";
 import { findTemplate } from "@/lib/video/templates";
@@ -71,13 +71,8 @@ export default async function StudioPage({ params, searchParams }: PageProps<"/c
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
   const template = one(sp.template);
   const stepParam = Number(one(sp.step));
-  const firstOpen = !input.product.name.trim() || !input.product.description.trim() ? 1 : shortlist.length === 0 ? 2 : imageList(input.product.images).length === 0 && !findTemplate(template) ? 3 : 4;
+  const firstOpen = !input.product.name.trim() || !input.product.description.trim() ? 1 : shortlist.length === 0 ? 2 : (isDigital(input.product.kind) ? !shortLink(input.product.website) : imageList(input.product.images).length === 0 && !findTemplate(template)) ? 3 : 4;
   const step = stepParam >= 1 && stepParam <= 4 ? stepParam : firstOpen;
-
-  let centsPerSecond = 0;
-  try {
-    centsPerSecond = getVideoProvider().centsPerSecond;
-  } catch {}
 
   return (
     <Studio
@@ -91,8 +86,7 @@ export default async function StudioPage({ params, searchParams }: PageProps<"/c
       voices={getVoiceEngine() ? availablePresets().map((p) => ({ key: p.key, label: p.label, summary: p.summary, sampleUrl: p.sampleUrl })) : []}
       readOnly={!canEdit(ctx)}
       providerLabel={videoProviderLabel()}
-      centsPerSecond={centsPerSecond}
-      videosLeft={usage.videosLeft}
+      secondsLeft={usage.secondsLeft}
       finals={finalsAvailable()}
       hasPackage={Object.keys(secs).length > 0}
     />

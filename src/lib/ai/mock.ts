@@ -4,7 +4,7 @@
  * API key. Output is clearly more formulaic than Claude's; the UI labels it.
  */
 import type { Script } from "../selections";
-import type { CampaignInput, SectionContent, SectionKey } from "../campaign-schema";
+import { isDigital, type CampaignInput, type SectionContent, type SectionKey } from "../campaign-schema";
 import type { BrandContext } from "./prompts";
 
 export type Analysis = {
@@ -72,7 +72,7 @@ export function mockAnalysis(input: CampaignInput, brand: BrandContext): Analysi
     keyBenefits: c.benefits,
     proofPoints: [
       "What a viewer can see on camera: the product being used, start to finish",
-      input.product.price ? `Price point (${input.product.price}) stated plainly` : "Clear explanation of what's in the box",
+      input.product.price ? `Price point (${input.product.price}) stated plainly` : isDigital(input.product.kind) ? "Clear explanation of what it does" : "Clear explanation of what's in the box",
       ...c.usps.map((u) => `On-camera demonstration of: ${u}`),
     ],
     claimRisks: [
@@ -131,7 +131,7 @@ export function mockSection<K extends SectionKey>(
   const conceptBank = [
     {
       title: "First impressions, unfiltered",
-      format: "Talking head + unboxing",
+      format: isDigital(input.product.kind) ? "Talking head + screen recording" : "Talking head + unboxing",
       emotionalAngle: "Curiosity and honesty",
       setting: "Creator's kitchen table or desk, natural light",
       storyline: `Creator opens ${c.product}, reacts on camera, tries it for the first time and says what surprised them.`,

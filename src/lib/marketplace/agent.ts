@@ -79,7 +79,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "create_brief",
     description:
-      "Draft a paid UGC brief and submit it for the account owner's approval. It goes live only after a person approves it in the app; the response has the approval_url to show them. price_usd is paid to each creator; the platform fee is added on top for the brand.",
+      "Draft a paid UGC brief and submit it for the account owner's approval. It goes live only after a person approves it in the app; the response has the approval_url to show them. price_usd is paid to each human creator; the platform fee is added on top for the brand. AI models cost the standard per-second video price instead, never more than price_usd, with no fee.",
     inputSchema: {
       type: "object",
       required: ["title", "product", "description", "price_usd", "slots"],
@@ -152,7 +152,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "draft_brief_from_document",
     description:
-      "Turn a product spec, launch plan or campaign page (plain text, e.g. a Confluence page or Jira issue) into a paid UGC brief draft. " +
+      "Turn a product spec, launch plan or campaign page (plain text) into a paid UGC brief draft. " +
       "Claude extracts title, product, audience, deliverables and platforms; you may override price_usd and slots. Like create_brief, it waits for the owner's approval.",
     inputSchema: {
       type: "object",

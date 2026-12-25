@@ -64,14 +64,14 @@ describe("paid AI roster hire", () => {
     expect((await post({ action: "produce", scriptIndex: 0 })).status).toBe(409); // not paid yet
     await post({ action: "fund" });
 
-    const before = (await getUsage(u.orgId)).videos;
+    const before = (await getUsage(u.orgId)).planSeconds;
     const started = await post({ action: "produce", scriptIndex: 0 });
     expect(started.status, started.text).toBe(200);
     await flushJobs();
     const job = await db.aIJob.findUniqueOrThrow({ where: { id: started.body.jobId } });
     expect(job.errorMessage).toBeNull();
     expect(job.status).toBe("succeeded");
-    expect((await getUsage(u.orgId)).videos).toBe(before); // paid hires don't count against the plan
+    expect((await getUsage(u.orgId)).planSeconds).toBe(before); // paid hires don't count against the plan
 
     const brief = await brandBriefView(app.briefId);
     const view = brief.applications.find((a) => a.id === app.id)!;
@@ -82,6 +82,6 @@ describe("paid AI roster hire", () => {
     expect(approved.body.hireStatus).toBe("released");
     const ledger = await db.ledgerEntry.findMany({ where: { applicationId: app.id } });
     expect(ledger.map((l) => l.kind).sort()).toEqual(["charge", "platform_revenue"]);
-    expect(ledger.find((l) => l.kind === "platform_revenue")!.amountCents).toBe(9_000 + app.feeCents);
+    expect(ledger.find((l) => l.kind === "platform_revenue")!.amountCents).toBe(1_050);
   });
 });

@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, waitForJob } from "./api";
+import { VideoLength } from "./VideoLength";
+import { DEFAULT_VIDEO_SECONDS, formatSeconds } from "@/lib/pricing";
 import type { VideoView } from "@/lib/video/view";
 
 export type PresenterOption = {
@@ -12,8 +14,6 @@ export type PresenterOption = {
 
 export type VoiceOption = { key: string; label: string; summary: string; sampleUrl: string | null };
 
-const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-
 export function VideosPanel({
   campaignId,
   scripts,
@@ -21,8 +21,7 @@ export function VideosPanel({
   initial,
   readOnly,
   providerLabel,
-  centsPerSecond,
-  videosLeft,
+  secondsLeft,
   finals = false,
   voices = [],
 }: {
@@ -32,9 +31,8 @@ export function VideosPanel({
   initial: VideoView[];
   readOnly: boolean;
   providerLabel: string;
-  centsPerSecond: number;
-  /** Finished videos left: plan allowance + video credits. */
-  videosLeft: number;
+  /** Finished seconds left: plan allowance + purchased. */
+  secondsLeft: number;
   /** A video model is configured, so finals can be rendered (otherwise only free previews). */
   finals?: boolean;
   /** Voice presets offered; empty when voices aren't set up. */
@@ -46,6 +44,8 @@ export function VideosPanel({
   const presenter = presenters.find((p) => p.id === modelId);
   const [style, setStyle] = useState(presenter?.styles[0]?.style ?? "realistic");
   const [voice, setVoice] = useState("");
+  const [seconds, setSeconds] = useState(DEFAULT_VIDEO_SECONDS);
+  const [left, setLeft] = useState(secondsLeft);
   const voicePreset = voices.find((v) => v.key === voice);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,8 +53,9 @@ export function VideosPanel({
   const running = videos.find((v) => v.status === "queued" || v.status === "running");
 
   async function refresh() {
-    const r = await api<{ videos: VideoView[] }>(`/api/campaigns/${campaignId}/videos`);
+    const r = await api<{ videos: VideoView[]; secondsLeft: number }>(`/api/campaigns/${campaignId}/videos`);
     setVideos(r.videos);
+    setLeft(r.secondsLeft);
   }
 
   // Follow a render in progress.
@@ -81,7 +82,7 @@ export function VideosPanel({
     setMsg("");
     setBusy(true);
     try {
-      await api(`/api/campaigns/${campaignId}/videos`, "POST", { scriptIndex, modelId, style, voice: voice || undefined, preview });
+      await api(`/api/campaigns/${campaignId}/videos`, "POST", { scriptIndex, modelId, style, voice: voice || undefined, seconds, preview });
       await refresh();
     } catch (e) {
       setMsg((e as Error).message);
@@ -89,10 +90,6 @@ export function VideosPanel({
       setBusy(false);
     }
   }
-
-  // Rough estimate before the script is adapted: ~6 s per scene + nothing for the end card.
-  const scenes = Math.min(scripts[scriptIndex]?.scenes ?? 5, 6);
-  const estimate = finals && centsPerSecond > 0 ? `final ≈ ${usd(scenes * 6 * centsPerSecond)} in video-model cost` : "previews are free";
 
   return (
     <section aria-labelledby="videos-h" className="mt-10">
@@ -174,25 +171,17 @@ export function VideosPanel({
             </div>
           )}
 
+          <VideoLength seconds={seconds} onChange={setSeconds} secondsLeft={left} finals={finals} disabled={readOnly} />
+
           <div className="flex flex-wrap items-center gap-3">
             <button className={`btn ${finals ? "" : "btn-primary"}`} disabled={readOnly || busy || Boolean(running) || !modelId} onClick={() => render(true)}>
               {running ? "Rendering…" : "Preview free"}
             </button>
             {finals && (
-              <button className="btn btn-primary" disabled={readOnly || busy || Boolean(running) || !modelId || videosLeft <= 0} onClick={() => render(false)}>
+              <button className="btn btn-primary" disabled={readOnly || busy || Boolean(running) || !modelId || left < seconds} onClick={() => render(false)}>
                 Render final video
               </button>
             )}
-            <span className="text-xs text-muted">
-              {estimate}
-              {finals ? ` · ${videosLeft} final${videosLeft === 1 ? "" : "s"} left` : " · finals aren't set up on this server yet"}
-              {finals && videosLeft <= 0 && (
-                <>
-                  {" · "}
-                  <a className="underline" href="/billing">Buy video credits</a>
-                </>
-              )}
-            </span>
           </div>
           {msg && <p role="alert" className="text-sm text-bad">{msg}</p>}
         </div>
@@ -207,7 +196,7 @@ export function VideosPanel({
               ) : (
                 <div className="flex aspect-[9/16] w-full flex-col items-center justify-center gap-3 bg-black/5 p-6 text-center text-sm" role="status" aria-live="polite">
                   {v.status === "failed" ? (
-                    <p className="text-bad">{v.error ?? "The render failed."}<br /><span className="text-muted">Failed renders are free: nothing is counted and a spent credit comes back.</span></p>
+                    <p className="text-bad">{v.error ?? "The render failed."}<br /><span className="text-muted">Failed renders are free: the seconds go back to your balance.</span></p>
                   ) : (
                     <>
                       <span className="font-medium">{v.stageLabel ?? "Queued…"}</span>
@@ -222,12 +211,13 @@ export function VideosPanel({
               <div className="space-y-2 p-4 text-sm">
                 <p className="font-medium">{v.scriptTitle ?? "Video"}</p>
                 <p className="text-xs text-muted">
-                  {[v.modelName, v.style, v.seconds ? `${v.seconds}s` : null, v.estimatedCents ? `~${usd(v.estimatedCents)}` : null].filter(Boolean).join(" · ")}
+                  {[v.modelName, v.style, v.seconds ? formatSeconds(Math.round(v.seconds)) : null, v.chargedSeconds ? `used ${formatSeconds(v.chargedSeconds)}` : null].filter(Boolean).join(" · ")}
                 </p>
                 {v.preview && v.url && <p className="text-xs text-muted">Free preview: still image with captions and timing. Render the final for the real video.</p>}
                 {v.voice && v.url && <p className="text-xs text-muted">Voice: {v.voice}</p>}
                 {v.productInFrame && <p className="text-xs text-muted">Your product is in the presenter&apos;s hands.</p>}
                 {v.productNote && <p className="text-xs text-muted">{v.productNote}</p>}
+                {v.clipNote && <p className="text-xs text-muted">{v.clipNote}</p>}
                 {v.voiceNote && <p className="text-xs text-muted">{v.voiceNote}</p>}
                 {v.url && (
                   <a className="btn" href={`${v.url}?download=1`}>Download MP4</a>

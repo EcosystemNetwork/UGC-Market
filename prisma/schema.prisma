@@ -46,6 +46,7 @@ model Organization {
   briefs          Brief[]
   apiKeys         ApiKey[]
   ledger          LedgerEntry[]
+  secondsPurchases SecondsPurchase[]
 }
 
 model OrganizationMember {
@@ -174,11 +175,29 @@ model Subscription {
   id                     String       @id @default(cuid())
   organizationId         String       @unique
   plan                   String       @default("free") // free | starter | growth | agency
-  credits                Int          @default(0) // purchased one-off campaign credits
-  videoCredits           Int          @default(0) // purchased finished-video credits, used after the plan's monthly videos
+  // No longer read: campaigns are included in plans and video is sold by the second. Kept because the
+  // deploy's `prisma db push` stops when a column with data would be dropped.
+  credits                Int          @default(0)
+  videoCredits           Int          @default(0)
+  videoSeconds           Int          @default(0) // purchased seconds of finished video, used after the plan's monthly seconds
+  periodStart            DateTime?    // start of the paid Stripe month; null = calendar month
   providerSubscriptionId String?
-  status                 String       @default("active")
+  status                 String       @default("active") // Stripe's status, or "canceling" when it ends after the paid month
   organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// Seconds added to a balance: a pack that was paid for, or unused plan seconds kept on an upgrade (amount 0).
+// The unique reference means a repeated webhook can't add them twice.
+model SecondsPurchase {
+  id              String       @id @default(cuid())
+  organizationId  String
+  stripeSessionId String       @unique // Checkout session id, or "upgrade-…"
+  seconds         Int
+  amountCents     Int
+  createdAt       DateTime     @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
 }
 
 // ------------------------------------------------------------------

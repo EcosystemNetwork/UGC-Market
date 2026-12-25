@@ -100,6 +100,8 @@ export async function finishClip(o: {
   caption: string;
   headline: string;
   productImage: string | null;
+  /** `productImage` is a screenshot of an app or website: shown larger, so it can be read. */
+  screenshot?: boolean;
   label: string;
 }) {
   const { hasAudio, seconds } = await probe(o.input);
@@ -119,7 +121,7 @@ export async function finishClip(o: {
   ];
   let v = "base";
   if (productIdx > 0) {
-    chain.push(`[${productIdx}:v]scale=330:330:force_original_aspect_ratio=decrease,pad=iw+16:ih+16:8:8:white[prod]`);
+    chain.push(`[${productIdx}:v]scale=${o.screenshot ? "460:520" : "330:330"}:force_original_aspect_ratio=decrease,pad=iw+16:ih+16:8:8:white[prod]`);
     chain.push(`[${v}][prod]overlay=W-w-48:H*0.40[withprod]`);
     v = "withprod";
   }
@@ -132,12 +134,13 @@ export async function finishClip(o: {
   await run(ffmpegBin(), args);
 }
 
-/** A short end card: product image (if any), call to action and brand name. */
-export async function endCard(o: { output: string; workDir: string; cta: string; brand: string; productImage: string | null; label: string; seconds?: number }) {
+/** A short end card: product image (if any), call to action, link (apps and websites) and brand name. */
+export async function endCard(o: { output: string; workDir: string; cta: string; brand: string; productImage: string | null; link?: string; label: string; seconds?: number }) {
   const t = String(o.seconds ?? 2.5);
   const cta = await textFile(o.workDir, "end-cta.txt", o.cta);
   const brand = await textFile(o.workDir, "end-brand.txt", o.brand);
   const lab = await textFile(o.workDir, "end-label.txt", o.label);
+  const link = o.link ? await textFile(o.workDir, "end-link.txt", o.link) : null;
   const args = ["-y", "-v", "error", "-f", "lavfi", "-t", t, "-i", `color=c=0x111111:s=${OUT_W}x${OUT_H}:r=${FPS}`];
   args.push("-f", "lavfi", "-t", t, "-i", "anullsrc=r=48000:cl=stereo");
   const chain: string[] = [];
@@ -148,7 +151,7 @@ export async function endCard(o: { output: string; workDir: string; cta: string;
     v = "bg";
   }
   chain.push(
-    `[${v}]${drawText(cta, { size: 70, y: "h*0.54" })},${drawText(brand, { size: 44, y: "h*0.84" })},${drawText(lab, { size: 30, y: "64", x: "48", box: true })}[vout]`,
+    `[${v}]${drawText(cta, { size: 70, y: "h*0.54" })},${link ? `${drawText(link, { size: 48, y: "h*0.77" })},` : ""}${drawText(brand, { size: 44, y: "h*0.84" })},${drawText(lab, { size: 30, y: "64", x: "48", box: true })}[vout]`,
   );
   args.push("-filter_complex", chain.join(";"), "-map", "[vout]", "-map", "1:a:0", ...VCODEC, ...ACODEC, "-shortest", o.output);
   await run(ffmpegBin(), args);

@@ -130,7 +130,7 @@ describe("selecting a script (spec test 18)", () => {
     expect(await stale(id)).toEqual([]);
 
     await approve(id, "scripts", false);
-    await db.subscription.update({ where: { organizationId: u.orgId }, data: { credits: 1 } });
+    await db.subscription.update({ where: { organizationId: u.orgId }, data: { plan: "starter" } });
     await generate(u, id);
     s = await currentSections(id);
     expect(await currentScript(id, s)).toMatchObject({ index: 0, explicit: false });

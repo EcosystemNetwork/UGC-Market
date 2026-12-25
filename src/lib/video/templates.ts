@@ -1,3 +1,4 @@
+import { isDigital, type ProductKind } from "../campaign-schema";
 import type { AdaptedScript } from "./compose";
 
 /**
@@ -25,6 +26,8 @@ export type TemplateBeat = {
   product: boolean;
   /** Offline visual direction. */
   visual: string;
+  /** Offline line for an app or website, where `sample` only suits a physical product. */
+  digitalSample?: string;
 };
 
 export type VideoTemplate = {
@@ -43,6 +46,8 @@ export type VideoTemplate = {
   example: string;
   /** Tailwind gradient shown while a render from this template is queued. */
   tint: string;
+  /** Needs an object to open, touch or wrap, so it isn't offered for apps and websites. */
+  physicalOnly?: boolean;
 };
 
 export const FREESTYLE_KEY = "freestyle";
@@ -83,6 +88,7 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
   },
   {
     key: "unboxing",
+    physicalOnly: true,
     name: "Unboxing reveal",
     category: "Reviews",
     tagline: "Tease the box, open it, first look, standout feature.",
@@ -158,8 +164,8 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
     setting: "a kitchen counter, product within reach",
     beats: [
       { beat: "Hook: how to use the product in N steps", sample: "Here's how to use {product} in three steps.", text: "How to use it", product: true, visual: "Product on the counter in front of them." },
-      { beat: "Step one", sample: "Step one: start with a small amount.", text: "Step 1", product: true, visual: "Demonstrates the first step with the product." },
-      { beat: "Step two", sample: "Step two: work it in evenly.", text: "Step 2", product: false, visual: "Demonstrates the second step." },
+      { beat: "Step one", sample: "Step one: start with a small amount.", digitalSample: "Step one: open {product}.", text: "Step 1", product: true, visual: "Demonstrates the first step with the product." },
+      { beat: "Step two", sample: "Step two: work it in evenly.", digitalSample: "Step two: find what you came for.", text: "Step 2", product: false, visual: "Demonstrates the second step." },
       { beat: "Step three and what the product is designed to do", sample: "Step three: that's it. {benefit}.", text: "Step 3", product: true, visual: "Shows the finished step." },
       { beat: "Call to action", sample: "{cta}", text: "", product: true, visual: "Holds the product up to the camera." },
     ],
@@ -211,7 +217,7 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
     beats: [
       { beat: "Read out the question (on-screen as a comment)", sample: "Someone asked: does {product} actually work for {audience}?", text: "Replying to a comment", product: false, visual: "Reads from the phone, then looks up at the camera." },
       { beat: "Direct answer with product facts", sample: "Here's what it's designed to do: {benefit}.", text: "", product: true, visual: "Holds the product up, explaining." },
-      { beat: "Extra detail or limitation", sample: "Check the details on the product page to see if it fits you.", text: "", product: false, visual: "Open, honest gesture." },
+      { beat: "Extra detail or limitation", sample: "Check the details on the product page to see if it fits you.", digitalSample: "Check the details at the link to see if it fits you.", text: "", product: false, visual: "Open, honest gesture." },
       { beat: "Call to action", sample: "{cta}", text: "", product: true, visual: "Points toward the caption." },
     ],
     promptHint: "What question are customers asking?",
@@ -220,6 +226,7 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
   },
   {
     key: "asmr",
+    physicalOnly: true,
     name: "ASMR close-up",
     category: "Lifestyle",
     tagline: "Soft-spoken, textures and sounds, slow and satisfying.",
@@ -254,6 +261,7 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
   },
   {
     key: "gift-guide",
+    physicalOnly: true,
     name: "Gift idea",
     category: "Lifestyle",
     tagline: "\"Gift for the person who has everything.\"",
@@ -288,6 +296,11 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
   },
 ];
 
+/** Templates that work for what the campaign promotes. */
+export function templatesFor(kind: ProductKind): VideoTemplate[] {
+  return isDigital(kind) ? VIDEO_TEMPLATES.filter((t) => !t.physicalOnly) : VIDEO_TEMPLATES;
+}
+
 export function findTemplate(key: string): VideoTemplate | undefined {
   return VIDEO_TEMPLATES.find((t) => t.key === key);
 }
@@ -298,14 +311,16 @@ export function templateArt(key: string): string {
 }
 
 /** Script-writer instructions for writing a new UGC script from a template and a brand prompt. */
-export function templateBrief(t: VideoTemplate, prompt: string): string {
+export function templateBrief(t: VideoTemplate, prompt: string, shots = t.beats.length): string {
   const beats = t.beats.map((b, i) => `${i + 1}. ${b.beat}${b.product ? " (product on screen)" : ""}`).join("\n");
   return [
     `## Video template: ${t.name}`,
     t.tagline,
-    `Target length: ${t.length}. Default setting: ${t.setting}.`,
-    `Write exactly one shot per beat, in this order:\n${beats}`,
-    t.key === FREESTYLE_KEY ? "This template is freeform: the beats above are only a fallback; follow the brand's prompt for structure (still 2–6 shots)." : "",
+    `Default setting: ${t.setting}.`,
+    shots === t.beats.length
+      ? `Write exactly one shot per beat, in this order:\n${beats}`
+      : `Write ${shots} shots. Keep this order, giving a beat several shots or merging beats to get there:\n${beats}`,
+    t.key === FREESTYLE_KEY ? "This template is freeform: the beats above are only a fallback; follow the brand's prompt for structure." : "",
     prompt.trim() ? `## The brand's prompt for this video\n${prompt.trim()}` : "## The brand's prompt\n(none: use the campaign details)",
   ]
     .filter(Boolean)
@@ -326,9 +341,10 @@ function firstLine(s: string): string {
 /** Offline script from a template, used when no LLM is configured. */
 export function mockFromTemplate(
   t: VideoTemplate,
-  ctx: { product: string; description: string; benefits: string; problems: string; audience: string; cta: string },
+  ctx: { product: string; description: string; benefits: string; problems: string; audience: string; cta: string; kind?: ProductKind },
   prompt: string,
 ): AdaptedScript {
+  const digital = isDigital(ctx.kind ?? "product");
   const benefit = (firstLine(ctx.benefits) || firstLine(ctx.description) || "it keeps things simple").replace(/[.!?]+$/, "");
   const fill = (s: string) =>
     s
@@ -340,12 +356,12 @@ export function mockFromTemplate(
       .replace(/\s{2,}/g, " ")
       .trim();
   const shots = t.beats.slice(0, 6).map((b) => ({
-    line: fill(b.sample),
+    line: fill((digital && b.digitalSample) || b.sample),
     onScreenText: fill(b.text),
-    visual: `${b.visual} Setting: ${t.setting}.`,
+    visual: `${digital && b.product ? "Holds a phone, screen facing away, and talks to the camera." : b.visual} Setting: ${t.setting.replace(digital ? ", product within reach" : "", "")}.`,
     showProduct: b.product,
   }));
   const changes = ["Offline mode: lines come from the template, not your prompt. Add ANTHROPIC_API_KEY to write from your prompt."];
   if (prompt.trim()) changes.push(`Your prompt was saved but not applied offline: "${prompt.trim().slice(0, 120)}${prompt.trim().length > 120 ? "…" : ""}"`);
-  return { shots, cta: ctx.cta || `Shop ${ctx.product || "now"}`, changes };
+  return { shots, cta: ctx.cta || (digital ? `Try ${ctx.product || "it"} today` : `Shop ${ctx.product || "now"}`), changes };
 }
