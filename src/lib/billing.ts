@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { stripe } from "./marketplace/stripe";
-import { findPack, formatSeconds, getUsage, isPlanId, PLANS, type PlanId, type SecondPack } from "./plans";
+import { carryPlanSeconds, findPack, formatSeconds, isPlanId, PLANS, type PlanId, type SecondPack } from "./plans";
 
 /**
  * Plans (Stripe subscriptions) and one-off packs of video seconds, both sold through Stripe Checkout.
@@ -18,6 +18,12 @@ type StripeSubscription = {
   metadata: Record<string, string>;
   items: { data: { id: string; current_period_start?: number }[] };
 };
+
+/** When the paid month began. */
+function periodStart(s: StripeSubscription): Date | null {
+  const start = s.current_period_start ?? s.items.data[0]?.current_period_start;
+  return start ? new Date(start * 1000) : null;
+}
 
 /** Double clicks reuse one request. Stripe also replays failures, so a new minute counts as a new attempt (e.g. with another card). */
 const clickKey = (...parts: string[]) => [...parts, Math.floor(Date.now() / 60_000)].join("-");
@@ -106,10 +112,10 @@ export async function changePlan(organizationId: string, plan: PlanId, base: str
     return { ok: true, message: `${PLANS[plan].name} will keep renewing.` };
   }
 
-  const [live, before] = await Promise.all([stripe<StripeSubscription>("GET", `/subscriptions/${id}`), getUsage(organizationId)]);
+  const live = await stripe<StripeSubscription>("GET", `/subscriptions/${id}`);
   const product = await stripe<{ id: string }>("POST", "/products", { name: `UGC Market ${PLANS[plan].name}` }, clickKey("product", organizationId, plan));
   // Fails, changing nothing, if the card is declined.
-  await stripe("POST", `/subscriptions/${id}`, {
+  const upgraded = await stripe<StripeSubscription>("POST", `/subscriptions/${id}`, {
     items: [{ id: live.items.data[0].id, price_data: { ...recurring(plan), product: product.id } }],
     billing_cycle_anchor: "now",
     proration_behavior: "none",
@@ -117,7 +123,7 @@ export async function changePlan(organizationId: string, plan: PlanId, base: str
     cancel_at_period_end: false,
     metadata: { organizationId, plan },
   }, clickKey("upgrade", id, plan));
-  if (before.planSecondsLeft) await addSeconds(organizationId, `upgrade-${id}-${plan}-${sub.periodStart?.getTime() ?? 0}`, before.planSecondsLeft, 0);
+  await carryPlanSeconds(organizationId, `${id}-${plan}-${sub.periodStart?.getTime() ?? 0}`, { plan: current, periodStart: sub.periodStart }, periodStart(upgraded) ?? new Date());
   await syncSubscription(id);
   return { ok: true, message: `You're on ${PLANS[plan].name}.` };
 }
@@ -133,7 +139,6 @@ export async function syncSubscription(id: string) {
     await db.subscription.updateMany({ where: { organizationId, providerSubscriptionId: id }, data: { plan: "free", providerSubscriptionId: null, periodStart: null, status: "active" } });
     return;
   }
-  const start = s.current_period_start ?? s.items.data[0]?.current_period_start;
-  const data = { plan, providerSubscriptionId: id, status: s.cancel_at_period_end ? "canceling" : s.status, periodStart: start ? new Date(start * 1000) : null };
+  const data = { plan, providerSubscriptionId: id, status: s.cancel_at_period_end ? "canceling" : s.status, periodStart: periodStart(s) };
   await db.subscription.upsert({ where: { organizationId }, create: { organizationId, ...data }, update: data });
 }

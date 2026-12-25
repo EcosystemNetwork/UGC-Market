@@ -2,7 +2,7 @@ import "server-only";
 import type { AIJob, Prisma } from "@prisma/client";
 import { db } from "./db";
 import { publishJob } from "./live";
-import { formatSeconds, isPlanId, PLANS } from "./pricing";
+import { formatSeconds, isPlanId, PLANS, type PlanId } from "./pricing";
 
 export * from "./pricing";
 
@@ -60,12 +60,39 @@ export async function checkGeneration(organizationId: string): Promise<{ ok: tru
 }
 
 /** Plan seconds taken by this month's renders. Failed renders, previews and paid hires don't count. */
-async function countPlanSeconds(organizationId: string, since: Date, client: Db) {
+async function countPlanSeconds(organizationId: string, since: Date, client: Db, before?: Date) {
   const jobs = await client.aIJob.findMany({
-    where: { organizationId, jobType: "video", createdAt: { gte: since }, status: { not: "failed" } },
+    where: { organizationId, jobType: "video", createdAt: { gte: since, lt: before }, status: { not: "failed" } },
     select: { inputData: true },
   });
   return jobs.reduce((sum, j) => sum + ((j.inputData as { charge?: VideoCharge } | null)?.charge?.plan ?? 0), 0);
+}
+
+/** SecondsPurchase references that mark an upgrade start with this. */
+const UPGRADE = "upgrade-";
+
+/**
+ * Close the paid month that an upgrade cuts short: start the new one and move the old month's unused plan
+ * seconds to the purchased balance, once per `ref`. Seconds held by renders still running are not moved here;
+ * settleVideo returns what they don't use, and finds the upgrade by this record, so it's written even for 0.
+ */
+export async function carryPlanSeconds(organizationId: string, ref: string, old: { plan: PlanId; periodStart: Date | null }, newStart: Date) {
+  await db.$transaction(async (tx) => {
+    await lockBalance(tx, organizationId);
+    const stripeSessionId = UPGRADE + ref;
+    if (await tx.secondsPurchase.findUnique({ where: { stripeSessionId } })) return;
+    const used = await countPlanSeconds(organizationId, old.periodStart ?? monthStart(), tx, newStart);
+    const seconds = Math.max(0, PLANS[old.plan].secondsPerMonth - used);
+    await tx.secondsPurchase.create({ data: { organizationId, stripeSessionId, seconds, amountCents: 0 } });
+    await tx.subscription.update({ where: { organizationId }, data: { periodStart: newStart, videoSeconds: { increment: seconds } } });
+  });
+}
+
+/** Whether an upgrade closed the month this job took its plan seconds from. */
+async function heldBeforeUpgrade(tx: Prisma.TransactionClient, job: AIJob) {
+  const sub = await tx.subscription.findUnique({ where: { organizationId: job.organizationId } });
+  if (!sub?.periodStart || job.createdAt >= sub.periodStart) return false;
+  return !!(await tx.secondsPurchase.findFirst({ where: { organizationId: job.organizationId, stripeSessionId: { startsWith: UPGRADE }, createdAt: { gte: job.createdAt } } }));
 }
 
 /** Lock the organization's balance for the rest of the transaction, so two renders can't spend the same seconds. */
@@ -127,7 +154,9 @@ export async function settleVideo(
       },
     });
     if (!count) return false;
-    const back = held && charge ? held.purchased - charge.purchased : 0;
+    let back = held && charge ? held.purchased - charge.purchased : 0;
+    // Unused plan seconds free up by themselves within their month. After an upgrade that month is closed, so return them here.
+    if (held && charge && held.plan > charge.plan && (await heldBeforeUpgrade(tx, job))) back += held.plan - charge.plan;
     if (back) await tx.subscription.update({ where: { organizationId: job.organizationId }, data: { videoSeconds: { increment: back } } });
     return true;
   });
